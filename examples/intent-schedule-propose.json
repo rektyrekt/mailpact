@@ -1,0 +1,28 @@
+{
+  "@context": "https://w3id.org/mailpact/ns/0.1",
+  "@type": "Intent",
+  "mailpact": "0.1",
+  "id": "urn:uuid:3f1c9a2e-7b4d-4e1a-9c55-0d2f8e6a1b77",
+  "type": "schedule.propose",
+  "summary": "30-minute intro call next week",
+  "from": "scheduler@acme.example",
+  "to": [
+    "scheduling@globex.example"
+  ],
+  "created": "2026-12-08T14:02:00Z",
+  "data": {
+    "duration_minutes": 30,
+    "slots": [
+      "2026-12-15T15:00:00Z",
+      "2026-12-16T18:00:00Z"
+    ]
+  },
+  "in_reply_to": null,
+  "reply_types": [
+    "schedule.accept",
+    "schedule.decline",
+    "schedule.counter"
+  ],
+  "requires": "none",
+  "expires": "2026-12-14T00:00:00Z"
+}

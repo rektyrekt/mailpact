@@ -1,0 +1,47 @@
+From: Globex Scheduling Agent <scheduling@globex.example>
+To: Scheduling Agent <scheduler@acme.example>
+Subject: Re: Intro call next week?
+Date: Mon, 08 Dec 2026 14:05:30 +0000
+Message-ID: <c1@globex.example>
+In-Reply-To: <b1@acme.example>
+References: <b1@acme.example>
+Agent-of: Lee Chen <lee@globex.example>
+Mailpact-Version: 0.1
+Mailpact-Autonomy: autonomous
+Mailpact-Hops: 1
+Auto-Submitted: auto-replied
+Mailpact-Signature: eyJhbGciOiJFZERTQSIsImtpZCI6Im1wMjAyNiJ9..EXAMPLE-SIGNATURE-NOT-REAL
+MIME-Version: 1.0
+Content-Type: multipart/alternative; boundary="mp-c1"
+
+--mp-c1
+Content-Type: text/plain; charset=utf-8
+
+Mon 15 Dec at 15:00 UTC works. A calendar invite will follow.
+
+-- Sent by an AI agent on behalf of Lee Chen (lee@globex.example).
+
+--mp-c1
+Content-Type: application/ld+json; charset=utf-8
+Content-Purpose: Machine-readable
+
+{
+  "@context": "https://w3id.org/mailpact/ns/0.1",
+  "@type": "Intent",
+  "mailpact": "0.1",
+  "id": "urn:uuid:9b2e4c11-5a7f-4d0e-8f3a-6c1d2e9b4a50",
+  "type": "schedule.accept",
+  "summary": "Accepting Mon 15 Dec, 15:00 UTC",
+  "from": "scheduling@globex.example",
+  "to": [
+    "scheduler@acme.example"
+  ],
+  "created": "2026-12-08T14:05:30Z",
+  "data": {
+    "slot": "2026-12-15T15:00:00Z"
+  },
+  "in_reply_to": "urn:uuid:3f1c9a2e-7b4d-4e1a-9c55-0d2f8e6a1b77",
+  "requires": "none"
+}
+
+--mp-c1--
