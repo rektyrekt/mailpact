@@ -42,8 +42,10 @@ Mailpact reuses existing drafts instead of competing with them: the Agent-of hea
 - **Specification and docs** (`spec/`, `docs/`, `ns/`, `examples/`): [CC BY 4.0](spec/LICENSE). Anyone may copy and build on it, with credit.
 - **Code** (library, MCP server, schemas, tests): [Apache License 2.0](LICENSE), which includes a patent grant from contributors.
 
+- **Patents:** the [Royalty-Free Patent Pledge](PATENT-PLEDGE.md) promises that Mailpact's authors and contributors will never use their patents against anyone implementing it.
+
 See [LICENSING.md](LICENSING.md) for the short version.
 
 ## Contributing
 
-Open an issue or pull request. Breaking changes bump the version. Anyone can define extension intent types with a reverse-domain prefix (for example `com.acme.quote.request`) without asking.
+Open an issue or pull request. By proposing spec text you agree to the [patent pledge](PATENT-PLEDGE.md) for your contribution. Breaking changes bump the version. Anyone can define extension intent types with a reverse-domain prefix (for example `com.acme.quote.request`) without asking.
