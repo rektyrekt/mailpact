@@ -188,7 +188,9 @@ export function readAuthenticationResults(headers: Header[], trustedAuthservId: 
       const result = m[2]!.toLowerCase();
       const props = m[3] ?? "";
       if (method === "dkim") {
-        const d = /header\.d\s*=\s*([^\s;]+)/i.exec(props)?.[1]?.toLowerCase();
+        // RFC 8601 lets servers report the signing domain as header.d or as
+        // header.i (an identity like @example.com). Gmail and mailauth use header.i.
+        const d = (/header\.d\s*=\s*([^\s;]+)/i.exec(props)?.[1] ?? /header\.i\s*=\s*[^\s;@]*@([^\s;]+)/i.exec(props)?.[1])?.toLowerCase();
         out.dkim.push(d ? { result, domain: d } : { result });
       } else if (method === "spf") out.spf = result;
       else if (method === "dmarc") out.dmarc = result;

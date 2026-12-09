@@ -198,6 +198,26 @@ describe("DKIM and authentication results", () => {
   });
 });
 
+describe("Authentication-Results with header.i only", () => {
+  it("takes the DKIM domain from header.i when header.d is missing (Gmail, mailauth)", () => {
+    const raw = [
+      "Authentication-Results: mx.globex.example;",
+      " dkim=pass header.i=@acme.example header.s=mp1 header.a=rsa-sha256 header.b=TXuCNlsq;",
+      " spf=softfail smtp.mailfrom=a@acme.example;",
+      " dmarc=pass header.from=acme.example",
+      "From: a@acme.example",
+      "To: b@globex.example",
+      "Subject: hi",
+      "",
+      "hello",
+    ].join("\r\n");
+    const auth = readAuthenticationResults(parseMessage(raw).headers, "mx.globex.example");
+    expect(auth.dkim).toEqual([{ result: "pass", domain: "acme.example" }]);
+    expect(senderAuthenticated(auth, "a@acme.example")).toBe(true);
+    expect(senderAuthenticated(auth, "a@evil.example")).toBe(false);
+  });
+});
+
 describe("addresses", () => {
   it("parses common address-list forms", () => {
     expect(parseAddressList('"Lee, Sam" <sam@x.example>, dana@acme.example (Dana), Team: a@t.example, b@t.example;')).toEqual([
