@@ -127,13 +127,10 @@ describe("sending and receiving Mailpact mail", () => {
     const parsed = parseMessage(new Uint8Array(await raw.arrayBuffer()));
 
     // The service checked DKIM/DMARC and said so in its own Authentication-Results.
-    // mailauth names the DKIM domain as header.i=@agents.test (RFC 8601 allows that instead of header.d).
-    // The library learns to read header.i on the signed-live-test branch; until then, read it here.
-    const ar = parsed.headers.find((x) => x.name.toLowerCase() === "authentication-results")!.value;
-    expect(ar).toMatch(/^\s*mx\.agents\.test;/);
-    expect(ar).toMatch(/dkim=pass header\.i=@agents\.test/);
-    expect(ar).toMatch(/dmarc=pass/);
-    const auth = { dkim: [{ result: "pass", domain: "agents.test" }], dmarc: "pass" };
+    // The service's own Authentication-Results (mailauth names the domain as header.i=@agents.test).
+    const auth = readAuthenticationResults(parsed.headers, "mx.agents.test");
+    expect(auth.dkim.some((d) => d.result === "pass" && d.domain === "agents.test")).toBe(true);
+    expect(auth.dmarc).toBe("pass");
     expect(senderAuthenticated(auth, alice.address)).toBe(true);
 
     // The published keys verify the intent, and the full receiver checks pass.
