@@ -1,0 +1,5 @@
+node_modules/
+dist/
+.mailpact-state/
+mailpact.config.json
+keys/

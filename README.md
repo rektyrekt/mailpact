@@ -31,8 +31,9 @@ On top of that, Mailpact adds four layers:
 | [`ns/`](ns/) | Pointer to the public vocabulary repo, [mailpact-ns](https://github.com/rektyrekt/mailpact-ns), served at `https://w3id.org/mailpact/ns/0.1` |
 | [`docs/`](docs/) | Hosting notes for the vocabulary and the future mailpact.org domain |
 | [`lib/typescript/`](lib/typescript/) | Reference library (TypeScript): compose, sign, parse and verify Mailpact email |
+| [`mcp-server/`](mcp-server/) | MCP server: lets any MCP-capable AI agent send, read and verify Mailpact email through any inbox |
 
-Still to come: JSON Schemas, an MCP server, and a conformance test suite.
+Still to come: JSON Schemas and a conformance test suite.
 
 ## How Mailpact relates to other work
 

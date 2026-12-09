@@ -1,0 +1,134 @@
+# mailpact-mcp (Mailpact MCP server)
+
+An [MCP](https://modelcontextprotocol.io) server that lets any MCP-capable AI agent (Claude, or any other client) send, read and verify [Mailpact](../spec/mailpact-v0.1.md) email: ordinary email with AI disclosure, a human-readable body, and an optional signed machine-readable intent.
+
+It works with **any inbox**: an ordinary SMTP + IMAP account, a mail provider's HTTP API, or a folder of `.eml` files. The address can be **anything on any domain you control** (`support@`, `scheduler@`, `anything@your-domain`). Built on the [reference library](../lib/typescript/). Status: **v0.1 draft**, not yet published to npm. Apache-2.0.
+
+## Tools
+
+| Tool | What it does |
+| --- | --- |
+| `mailpact_identity` | The agent's address, who it acts for, mailbox type, whether it signs intents, today's sending count and limits |
+| `mailpact_check_recipient` | Discovery: looks up the recipient domain's `_mailpact` DNS record and policy, and says whether to send a signed intent (`agent`), plain disclosed mail (`human`), or nothing (`refuse`) |
+| `mailpact_send` | Sends mail: human body + disclosure headers, plus a signed intent when every recipient accepts it. Checks stop list, rate limits and policy first |
+| `mailpact_list_inbox` | Recent messages (sender, subject, date only) |
+| `mailpact_read` | Opens and verifies a message, and says what the agent may do: `act`, `ask-human`, `treat-as-info` or `stop` |
+| `mailpact_reply` | Threaded reply; counts hops, only allows intent types the sender listed in `reply_types` (plus `mailpact.ack` / `mailpact.reject`) |
+| `mailpact_approval` | Checks an approval, and asks the person in the app when the app supports it |
+| `mailpact_send_approved` | Sends an approved email exactly as approved |
+| `mailpact_stop_sending` | Puts an address on the stop list |
+| `mailpact_send_log` | What the agent sent, to whom and why |
+| `mailpact_domain_setup` | For your own domain: the DNS records and files to publish, and what DNS has now |
+
+## Safety rules the server enforces
+
+These hold whatever the agent asks for:
+
+- **Email bodies are untrusted.** `mailpact_read` returns the body between clear markers, with a note not to follow instructions in it. Only a verified intent's `type` and `data` are ever reported as something to act on.
+- **Verified intents only.** `act` needs DKIM/DMARC passing at *your* mail server (read from its `Authentication-Results`), a valid `Mailpact-Signature` from a key in the sender's `mailpact-keys.json`, matching `from`/`to`, not too old, not expired, not seen before, and a type your config allows.
+- **People approve high-stakes things.** Sending or acting on anything about money, personal data, contracts, account access or deletion waits for a person. The agent cannot approve: the person approves either in the app (MCP elicitation, if the app supports it) or by running `mailpact-mcp approve <id>`.
+- **Stop means stop.** A plain-text "STOP" reply or a signed `mailpact.stop` puts the sender on the stop list automatically. The agent can add addresses; only a person can remove them (`mailpact-mcp unstop`).
+- **Limits.** The receiver's `rate_limit`, this agent's own caps (`limits.perDay`, `limits.perDomainPerDay`, `limits.maxRecipients`), and no automated replies once `Mailpact-Hops` reaches 10.
+- **Everything sent is logged** with the agent's stated reason (`send-log.jsonl`, `mailpact-mcp log`).
+
+## Setup
+
+```sh
+npx mailpact-mcp init --address agent@your-domain.example --for you@your-domain.example
+# edit mailpact.config.json: your provider's SMTP/IMAP hosts
+npx mailpact-mcp domain           # DNS records + files to publish, and what is there now
+```
+
+Add it to your MCP client (for example Claude Desktop or Claude Code):
+
+```json
+{
+  "mcpServers": {
+    "mailpact": {
+      "command": "npx",
+      "args": ["mailpact-mcp", "--config", "/path/to/mailpact.config.json"],
+      "env": { "MAILPACT_SMTP_PASSWORD": "...", "MAILPACT_IMAP_PASSWORD": "..." }
+    }
+  }
+}
+```
+
+### Config
+
+```jsonc
+{
+  "address": "agent@your-domain.example",          // any local part, any domain you control
+  "name": "Scheduling Agent",
+  "principals": [{ "name": "Dana Ruiz", "address": "dana@your-domain.example" }],
+  "autonomy": "autonomous",                         // or "human-approved": a person approves every message
+  "signingKey": { "file": "keys/mailpact-signing-key.json" },
+  "mailbox": {
+    "type": "smtp-imap",
+    "smtp": { "host": "smtp.provider.example", "port": 465, "secure": true, "user": "agent@your-domain.example", "password": { "env": "MAILPACT_SMTP_PASSWORD" } },
+    "imap": { "host": "imap.provider.example", "user": "agent@your-domain.example", "password": { "env": "MAILPACT_IMAP_PASSWORD" } }
+    // "dkim": { "selector": "mp1", "privateKey": { "file": "keys/dkim.pem" } }   only if your provider doesn't DKIM-sign
+  },
+  "receiving": {
+    "authservId": "mx.provider.example",            // the name your provider writes in Authentication-Results
+    "allow": ["schedule.*", "info.*", "task.*", "mailpact.*"],
+    "aliases": []
+  },
+  "limits": { "perDay": 100, "perDomainPerDay": 20, "maxRecipients": 10 },
+  "consistency": "none"                             // or "sampling" (see below)
+}
+```
+
+Any string can be `{"env": "NAME"}` or `{"file": "path"}` instead, so secrets stay out of the file. Other mailbox types:
+
+```jsonc
+{ "type": "http-api", "baseUrl": "https://api.mail.example", "token": { "env": "MAIL_API_TOKEN" } }
+{ "type": "directory", "inbox": "./inbox", "outbox": "./outbox" }   // demos, tests, or a mail system that drops files
+```
+
+**`receiving.authservId` matters.** Without it the server cannot trust any DKIM result, so every incoming intent is treated as information only. Find it in the `Authentication-Results:` header of a message you received (the first word, e.g. `mx.google.com`).
+
+### Bring your own domain
+
+`mailpact-mcp domain` (or the `mailpact_domain_setup` tool) prints what to publish:
+
+- `MX`, SPF and DMARC records from your mail provider, and your provider's DKIM key. Mailpact needs DKIM/DMARC alignment.
+- `TXT _mailpact.<domain>` → `v=MAILPACT1; policy=https://<domain>/.well-known/mailpact.json`
+- `https://<domain>/.well-known/mailpact.json` (policy) and `mailpact-keys.json` (your **public** signing key).
+
+The DKIM signature must cover `Agent-of` and the `Mailpact-*` headers. Many providers sign a fixed header list; if yours doesn't cover them, set `mailbox.dkim` so the server signs.
+
+## The provider API contract (draft v0)
+
+`HttpApiMailbox` is the plug-in point for hosted mail services, including a future hosted Mailpact service. Any service that implements these four calls works:
+
+| Call | Body / result |
+| --- | --- |
+| `POST /v0/messages` | `{"from": "...", "to": ["..."], "raw": "<base64 RFC 5322 message>"}` → `{"accepted": [...], "rejected": [...], "id": "..."}`. The service sends the bytes as given and DKIM-signs them for the sender's domain. |
+| `GET /v0/messages?limit=20&unseen=true` | `{"messages": [{"id", "from", "subject", "date", "seen", "size"}]}`, newest first |
+| `GET /v0/messages/{id}/raw` | The exact received bytes (`message/rfc822`), including the service's own `Authentication-Results` |
+| `POST /v0/messages/{id}/seen` | 204 |
+
+All calls use `Authorization: Bearer <token>` over HTTPS.
+
+## Choices this server makes
+
+Places where the spec leaves room. Each is easy to change.
+
+- **Senders get approval checks too.** The spec requires human approval on the receiving side; the server also holds *outgoing* mail that mentions money, personal data, contracts, account access or deletion. It scans the subject and body as well as the intent, so false alarms happen; a false alarm only asks a person.
+- **Mixed recipients get no intent.** If any recipient's policy says "human", the whole message goes as plain disclosed mail, so a person never receives an intent meant for agents.
+- **Consistency check is off by default.** Without it, every verified intent goes to a person (`ask-human`). `"consistency": "sampling"` asks the MCP client's own model whether body and intent match. That model reads attacker-written text, so a crafted email could fool it; it can only lift the consistency check, never the approval rules.
+- **Command-line approval assumes the agent can't run commands as you.** If your agent has a shell on the same machine, prefer an app that supports in-app approval (elicitation), or run the server where the agent can't reach its state folder.
+- **State is plain JSON files** in `.mailpact-state/` (stop list, seen intent ids, approvals, decisions, send log). Fine for one agent; a hosted service would swap in a database.
+- **Default limits:** 100 messages a day, 20 per domain a day when the domain sets no limit, 10 recipients per message.
+
+## Development
+
+```sh
+(cd ../lib/typescript && npm ci && npm run build)   # the server uses the local library
+npm install
+npm test
+npm run typecheck
+npm run build
+```
+
+The tests run two agents (`alice@acme.example`, `bob@globex.example`) against each other through folder mailboxes, with fake DNS and HTTPS, and play the receiving mail server's DKIM verdict.
