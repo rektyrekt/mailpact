@@ -111,6 +111,55 @@ export function createApi(svc: MailService): Server {
     return { ...svc.report(await c.body(), c.ip), note: "Thank you. An operator will look at this report." };
   });
 
+  // Agent self-signup ----------------------------------------------------------
+  on("GET", "/v0/agent-signup/challenge", () => svc.powChallenge());
+  on("POST", "/v0/agent-signup", async (c) => {
+    const r = await svc.agentSignup(await c.body(), c.ip);
+    c.res.statusCode = 201;
+    return {
+      ...inboxView(r.inbox),
+      token: r.token,
+      owner_email: r.account.owner_email,
+      owner_confirmed: false,
+      claim_expires_at: r.claimExpires,
+      restrictions: {
+        send_only_to: [r.account.owner_email],
+        sends_per_day: cfg.limits.agentPendingSendsPerDay,
+        listed_in_policy: false,
+      },
+      authserv_id: cfg.mailHost,
+      note: `The inbox works now, with limits. We emailed ${r.account.owner_email} a link; once they confirm, the limits lift. Keep token secret: it is shown only now.`,
+      mcp_mailbox: { type: "http-api", baseUrl: cfg.publicBaseUrl, token: { env: "MAIL_API_TOKEN" } },
+    };
+  });
+  on("GET", "/claim/:token", (c) => {
+    const info = svc.claimInfo(decodeURIComponent(c.params[0]!));
+    const addrs = info.inboxes.map((i) => `<li><b>${esc(i.address)}</b></li>`).join("");
+    const t = esc(c.params[0]!);
+    return page(
+      "Is this your AI agent?",
+      `<p>An AI agent signed itself up for ${esc(cfg.serviceName)} and named <b>${esc(info.account.owner_email)}</b> as the person responsible for it. It took:</p><ul>${addrs}</ul>
+      <p>Until you confirm, it can only email you, at most ${cfg.limits.agentPendingSendsPerDay} times a day.${info.expired ? " <b>The time to confirm has passed, so the address is stopped, but you can still confirm it now.</b>" : ""}</p>
+      <form method="post" action="/claim/${t}/confirm"><button>Yes, this is my agent</button></form>
+      <form method="post" action="/claim/${t}/reject"><label><input type="checkbox" name="block" value="1"> Also stop any agent from naming me again</label><br><button>This wasn't me</button></form>`,
+    );
+  });
+  on("POST", "/claim/:token/confirm", (c) => {
+    const r = svc.claimConfirm(decodeURIComponent(c.params[0]!));
+    return page(
+      "Confirmed",
+      `<p>Thank you. ${r.inboxes.map((i) => `<b>${esc(i.address)}</b>`).join(", ")} now has the normal limits, and you are on record as its responsible person.</p>
+      <p>Your account API key lets you manage your agents (new inboxes, your own domain, keys). It is shown only once, so copy it somewhere safe:</p>
+      <p><code style="word-break:break-all">${esc(r.apiKey)}</code></p>`,
+    );
+  });
+  on("POST", "/claim/:token/reject", async (c) => {
+    const form = new URLSearchParams(await readText(c.req, 4096));
+    const block = form.get("block") === "1";
+    svc.claimReject(decodeURIComponent(c.params[0]!), block);
+    return page("Removed", `<p>Done. That agent's address no longer works.${block ? " Agents can no longer sign up naming you." : ""} Thank you for telling us.</p>`);
+  });
+
   // Account ------------------------------------------------------------------
   on("POST", "/v0/accounts/verify", async (c) => {
     const a = svc.verifyAccount(c.account(), (await c.body()).code);
@@ -169,7 +218,14 @@ export function createApi(svc: MailService): Server {
   // Inbox (provider contract v0) --------------------------------------------------
   on("GET", "/v0/me", (c) => {
     const i = c.inbox();
-    return { ...inboxView(i), usage: svc.usage(i) };
+    const a = svc.store.account(i.account_id)!;
+    return {
+      ...inboxView(i),
+      owner_email: a.owner_email,
+      owner_confirmed: !svc.awaitingOwner(a),
+      ...(svc.awaitingOwner(a) ? { send_only_to: [a.owner_email], claim_expired: svc.claimExpired(a) } : {}),
+      usage: svc.usage(i),
+    };
   });
   on("POST", "/v0/messages", async (c) => {
     const i = c.inbox();
@@ -242,10 +298,44 @@ export function createApi(svc: MailService): Server {
     } catch (e) {
       const err = e instanceof ApiError ? e : new ApiError(500, "internal", "Something went wrong on our side");
       if (!(e instanceof ApiError)) console.error(e);
+      if ((req.url ?? "").startsWith("/claim/")) {
+        const p = page("Sorry", `<p>${esc(err.message)}</p>`);
+        res.writeHead(err.status, p.headers);
+        res.end(p.body);
+        return;
+      }
       res.writeHead(err.status, { "content-type": "application/json", "cache-control": "no-store" });
       res.end(JSON.stringify({ error: { code: err.code, message: err.message, ...err.extra } }));
     }
   });
+}
+
+function esc(s: string): string {
+  return s.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
+}
+
+function page(title: string, body: string): Raw {
+  const html = `<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${esc(title)}</title>
+<style>body{font:16px/1.5 system-ui,sans-serif;max-width:36rem;margin:2rem auto;padding:0 1rem}button{font:inherit;padding:.5rem 1rem;margin:.5rem 0}form{margin:1rem 0}</style></head>
+<body><h1>${esc(title)}</h1>${body}</body></html>`;
+  return new Raw(200, "text/html; charset=utf-8", html, {
+    "content-type": "text/html; charset=utf-8",
+    "content-security-policy": "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'",
+    "referrer-policy": "no-referrer",
+    "cache-control": "no-store",
+    "x-robots-tag": "noindex",
+  });
+}
+
+async function readText(req: IncomingMessage, max: number): Promise<string> {
+  const chunks: Buffer[] = [];
+  let size = 0;
+  for await (const c of req) {
+    size += (c as Buffer).length;
+    if (size > max) throw new ApiError(413, "too_large", "Request body too large");
+    chunks.push(c as Buffer);
+  }
+  return Buffer.concat(chunks).toString("utf8");
 }
 
 async function readJson(req: IncomingMessage, max: number): Promise<Record<string, unknown>> {

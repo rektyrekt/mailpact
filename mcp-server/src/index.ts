@@ -3,3 +3,4 @@ export { loadConfig, prepareConfig, createMailbox, validateConfig, resolveSecret
 export { StateStore, type Approval, type PendingSend, type StoredDecision } from "./state.js";
 export { domainSetup, checkDomain, publicJwkOf, DEFAULT_ALLOW, type DomainSetup, type DomainCheckItem } from "./setup.js";
 export * from "./mailbox/index.js";
+export * from "./service-signup.js";
