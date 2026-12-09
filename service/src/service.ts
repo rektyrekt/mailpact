@@ -1,0 +1,675 @@
+/**
+ * The service itself: accounts, inboxes, domains, sending, receiving, limits
+ * and abuse handling. The HTTP API (http.ts) and the SMTP server (smtp.ts)
+ * are thin layers over this class.
+ */
+import { join } from "node:path";
+import { authenticate, dkimSign } from "mailauth";
+import {
+  type MailpactPolicy,
+  buildKeysFile,
+  dkimHeadersToSign,
+  inspectUnverifiedIntent,
+  isStopRequest,
+  parseMessage,
+  sameAddress,
+  validateKeysFile,
+} from "mailpact";
+import type { DnsResolver, ServiceConfig } from "./config.js";
+import { type Account, type Domain, type Inbox, Store } from "./db.js";
+import { type DnsRecordToAdd, type RecordCheck, checkRecords, generateDkimKey, keysUrl, recordsFor, serviceResolver } from "./dns.js";
+import { type OutboundTransport, makeTransport } from "./transport.js";
+import { ApiError, isEmail, newCode, newId, newSecret, nextReset, sameSecret, sha256, utcDay, validDomain, validLocalPart } from "./util.js";
+
+/** A public JSON Web Key (RFC 7517), only the fields we use. */
+interface JWK {
+  kty?: string;
+  crv?: string;
+  x?: string;
+  y?: string;
+  kid?: string;
+  use?: string;
+  alg?: string;
+  [k: string]: unknown;
+}
+
+export const SYSTEM_ACCOUNT = "acct_system";
+/** Mailpact intent types; [] means "not listed in the public policy" (senders then treat the address as a person). */
+export const DEFAULT_ACCEPTS = ["*"];
+
+export interface SendOutcome {
+  id: string;
+  accepted: string[];
+  rejected: string[];
+  /** Why each rejected recipient was rejected. */
+  reasons: Record<string, string>;
+}
+
+export interface ReceiveContext {
+  ip: string;
+  helo: string;
+  mailFrom: string;
+  rcpts: string[];
+}
+
+export interface UsageReport {
+  day: string;
+  resets_at: string;
+  sent: number;
+  limit: number;
+  account_sent: number;
+  account_limit: number;
+}
+
+function stripHeaders(raw: Buffer, shouldDrop: (name: string, value: string) => boolean): Buffer {
+  const s = raw.toString("latin1");
+  const m = /\r?\n\r?\n/.exec(s);
+  const headEnd = m ? m.index : s.length;
+  const head = s.slice(0, headEnd);
+  const rest = s.slice(headEnd);
+  const lines = head.split(/\r?\n/);
+  const fields: string[] = [];
+  for (const line of lines) {
+    if (/^[ \t]/.test(line) && fields.length) fields[fields.length - 1] += `\r\n${line}`;
+    else fields.push(line);
+  }
+  const kept = fields.filter((f) => {
+    const i = f.indexOf(":");
+    if (i <= 0) return true;
+    return !shouldDrop(f.slice(0, i).trim(), f.slice(i + 1));
+  });
+  return Buffer.from(kept.join("\r\n") + rest, "latin1");
+}
+
+export class MailService {
+  readonly store: Store;
+  readonly resolver: DnsResolver;
+  readonly transport: OutboundTransport;
+  constructor(
+    readonly cfg: ServiceConfig,
+    opts: { store?: Store; transport?: OutboundTransport } = {},
+  ) {
+    this.store = opts.store ?? new Store(join(cfg.dataDir, "service.db"));
+    this.transport = opts.transport ?? makeTransport(cfg.outbound, cfg.dataDir);
+    this.resolver = serviceResolver(cfg, this.store, cfg.resolver);
+    this.ensureServiceDomain();
+  }
+
+  now(): number {
+    return this.cfg.now?.() ?? Date.now();
+  }
+
+  close(): void {
+    this.transport.close?.();
+    this.store.close();
+  }
+
+  /** First start: create the service domain's DKIM key and the abuse@ and postmaster@ inboxes. */
+  private ensureServiceDomain(): void {
+    const name = this.cfg.serviceDomain;
+    if (!this.store.domain(name)) {
+      const k = generateDkimKey();
+      this.store.insertDomain({
+        name,
+        account_id: null,
+        status: "verified",
+        verify_token: "",
+        dkim_selector: this.cfg.dkimSelector,
+        dkim_private_pem: k.privatePem,
+        dkim_public_b64: k.publicB64,
+        created_at: this.now(),
+        verified_at: this.now(),
+      });
+    }
+    if (!this.store.account(SYSTEM_ACCOUNT))
+      this.store.insertAccount({
+        id: SYSTEM_ACCOUNT,
+        owner_email: `abuse@${name}`,
+        owner_name: `${this.cfg.serviceName} operators`,
+        status: "active",
+        created_at: this.now(),
+        api_key_hash: sha256(newSecret("mps_acct")),
+        verify_code_hash: null,
+        signup_ip: null,
+      });
+    for (const lp of ["abuse", "postmaster"]) {
+      const address = `${lp}@${name}`;
+      if (!this.store.addressTaken(address))
+        this.store.insertInbox({
+          id: newId("inbox"),
+          account_id: SYSTEM_ACCOUNT,
+          local_part: lp,
+          domain: name,
+          address,
+          display_name: `${this.cfg.serviceName} ${lp}`,
+          status: "active",
+          pause_reason: null,
+          accepts: [],
+          created_at: this.now(),
+          token_hash: sha256(newSecret("mps_inbox")),
+        });
+    }
+  }
+
+  // ---------------------------------------------------------------------------
+  // Accounts
+
+  async signup(input: { owner_email?: unknown; owner_name?: unknown }, ip: string): Promise<{ account: Account; apiKey: string }> {
+    if (!isEmail(input.owner_email)) throw new ApiError(400, "invalid_email", "owner_email must be your own email address (you are the person responsible for your agents)");
+    const ownerEmail = input.owner_email.toLowerCase();
+    if (ownerEmail.endsWith(`@${this.cfg.serviceDomain}`) || this.store.domain(ownerEmail.split("@")[1]!))
+      throw new ApiError(400, "invalid_email", "owner_email must be an address outside this service, so it reaches a person");
+    const day = utcDay(this.now());
+    if (this.store.usage(`signup-ip:${ip}`, day) >= this.cfg.limits.signupsPerIpPerDay)
+      throw new ApiError(429, "signup_limit", "Too many new accounts from this network today. Try again tomorrow.", { resets_at: nextReset(this.now()) });
+    this.store.addUsage(`signup-ip:${ip}`, day);
+    const apiKey = newSecret("mps_acct");
+    const code = newCode();
+    const account: Account = {
+      id: newId("acct"),
+      owner_email: ownerEmail,
+      owner_name: typeof input.owner_name === "string" ? input.owner_name.slice(0, 100) : null,
+      status: "pending",
+      created_at: this.now(),
+    };
+    this.store.insertAccount({ ...account, api_key_hash: sha256(apiKey), verify_code_hash: sha256(code), signup_ip: ip });
+    await this.sendSystemMail(
+      ownerEmail,
+      `Your ${this.cfg.serviceName} confirmation code: ${code}`,
+      `Hello,\n\nSomeone (hopefully you) created a ${this.cfg.serviceName} account for AI agents and named this address as the responsible person.\n\nYour confirmation code is: ${code}\n\nIf this was not you, ignore this email, or reply to abuse@${this.cfg.serviceDomain}.\n`,
+    );
+    return { account, apiKey };
+  }
+
+  verifyAccount(account: Account, code: unknown): Account {
+    if (account.status === "active") return account;
+    if (account.status === "suspended") throw new ApiError(403, "suspended", "This account is suspended");
+    const hash = this.store.accountVerifyHash(account.id);
+    const day = utcDay(this.now());
+    if (this.store.usage(`verify-try:${account.id}`, day) >= 10) throw new ApiError(429, "too_many_tries", "Too many wrong codes today");
+    if (typeof code !== "string" || !hash || !sameSecret(sha256(code.trim()), hash)) {
+      this.store.addUsage(`verify-try:${account.id}`, day);
+      throw new ApiError(400, "wrong_code", "That confirmation code is not right");
+    }
+    this.store.setAccountStatus(account.id, "active");
+    return { ...account, status: "active" };
+  }
+
+  accountForKey(key: string): Account | undefined {
+    return this.store.accountByKeyHash(sha256(key));
+  }
+
+  inboxForToken(token: string): Inbox | undefined {
+    return this.store.inboxByTokenHash(sha256(token));
+  }
+
+  // ---------------------------------------------------------------------------
+  // Domains
+
+  async addDomain(account: Account, name: unknown): Promise<{ domain: Domain; records: DnsRecordToAdd[] }> {
+    if (typeof name !== "string" || !validDomain(name.toLowerCase())) throw new ApiError(400, "invalid_domain", "Give a domain name such as example.com (internationalized names in xn-- form)");
+    const d = name.toLowerCase().replace(/\.$/, "");
+    if (d === this.cfg.serviceDomain || d.endsWith(`.${this.cfg.serviceDomain}`)) throw new ApiError(400, "invalid_domain", "That is this service's own domain");
+    const existing = this.store.domain(d);
+    if (existing) {
+      if (existing.account_id === account.id) return { domain: existing, records: recordsFor(this.cfg, existing) };
+      if (existing.status === "verified") throw new ApiError(409, "domain_taken", "Another account has already verified this domain");
+      // Unverified claims never block the real owner: the first account to prove ownership wins.
+    }
+    if (this.store.domainsOf(account.id).length >= 5) throw new ApiError(429, "domain_limit", "An account can add at most 5 domains");
+    const k = generateDkimKey();
+    const domain: Domain = {
+      name: d,
+      account_id: account.id,
+      status: "pending",
+      verify_token: newId("v").slice(2),
+      dkim_selector: this.cfg.dkimSelector,
+      dkim_private_pem: k.privatePem,
+      dkim_public_b64: k.publicB64,
+      created_at: this.now(),
+      verified_at: null,
+    };
+    if (existing) this.store.deleteDomain(d);
+    this.store.insertDomain(domain);
+    return { domain, records: recordsFor(this.cfg, domain) };
+  }
+
+  ownDomain(account: Account, name: string): Domain {
+    const d = this.store.domain(name);
+    if (!d || d.account_id !== account.id) throw new ApiError(404, "not_found", "No such domain on this account");
+    return d;
+  }
+
+  async verifyDomain(account: Account, name: string): Promise<{ domain: Domain; checks: RecordCheck[]; verified: boolean }> {
+    const d = this.ownDomain(account, name);
+    // Ownership is checked against the real DNS (cfg.resolver in tests), never against our own answers.
+    const checks = await checkRecords(this.cfg, d, this.cfg.resolver ?? defaultResolver);
+    const verified = checks.filter((c) => c.required).every((c) => c.ok);
+    if (verified && d.status !== "verified") {
+      const other = this.store.domain(d.name);
+      if (other && other.account_id !== account.id && other.status === "verified") throw new ApiError(409, "domain_taken", "Another account verified this domain first");
+      this.store.markDomainVerified(d.name, this.now());
+    }
+    return { domain: this.store.domain(d.name)!, checks, verified };
+  }
+
+  deleteDomain(account: Account, name: string): void {
+    const d = this.ownDomain(account, name);
+    if (this.store.inboxesOnDomain(d.name).length) throw new ApiError(409, "domain_in_use", "Delete this domain's inboxes first");
+    this.store.deleteDomain(d.name);
+  }
+
+  // ---------------------------------------------------------------------------
+  // Inboxes
+
+  createInbox(account: Account, input: { local_part?: unknown; domain?: unknown; display_name?: unknown; accepts?: unknown }): { inbox: Inbox; token: string } {
+    if (account.status === "suspended") throw new ApiError(403, "suspended", "This account is suspended");
+    if (typeof input.local_part !== "string") throw new ApiError(400, "invalid_local_part", "local_part is required: the name before the @");
+    const lp = input.local_part.trim().toLowerCase();
+    if (!validLocalPart(lp)) throw new ApiError(400, "invalid_local_part", "Use 1-64 letters, digits, dots, dashes, underscores or plus signs, starting and ending with a letter or digit");
+    const domainName = typeof input.domain === "string" && input.domain ? input.domain.toLowerCase() : this.cfg.serviceDomain;
+    if (domainName === this.cfg.serviceDomain) {
+      if (this.cfg.reservedLocalParts.includes(lp)) throw new ApiError(409, "reserved", `"${lp}" is reserved on ${this.cfg.serviceDomain}`);
+    } else {
+      const d = this.store.domain(domainName);
+      if (!d || d.account_id !== account.id) throw new ApiError(404, "unknown_domain", "Add that domain to your account first (POST /v0/domains)");
+      if (d.status !== "verified") throw new ApiError(409, "domain_not_verified", "Add the DNS records and verify the domain first (POST /v0/domains/{domain}/verify)");
+    }
+    const address = `${lp}@${domainName}`;
+    if (this.store.addressTaken(address)) throw new ApiError(409, "address_taken", `${address} is taken`);
+    if (this.store.inboxesOf(account.id).length >= this.cfg.limits.inboxesPerAccount)
+      throw new ApiError(429, "inbox_limit", `An account can have at most ${this.cfg.limits.inboxesPerAccount} inboxes`);
+    const accepts = this.validAccepts(input.accepts ?? DEFAULT_ACCEPTS);
+    const token = newSecret("mps_inbox");
+    const inbox: Inbox = {
+      id: newId("inbox"),
+      account_id: account.id,
+      local_part: lp,
+      domain: domainName,
+      address,
+      display_name: typeof input.display_name === "string" ? input.display_name.slice(0, 100) : null,
+      status: "active",
+      pause_reason: null,
+      accepts,
+      created_at: this.now(),
+    };
+    this.store.insertInbox({ ...inbox, token_hash: sha256(token) });
+    return { inbox, token };
+  }
+
+  private validAccepts(v: unknown): string[] {
+    if (!Array.isArray(v) || v.length > 50 || !v.every((t) => typeof t === "string" && /^(\*|[a-z0-9-]+(\.[a-z0-9-]+)*(\.\*)?|[a-z][a-z0-9+.-]*:[^\s]+)$/.test(t)))
+      throw new ApiError(400, "invalid_accepts", 'accepts must be a list of intent types or patterns, like ["schedule.*", "info.request"], or [] to stay unlisted');
+    return v as string[];
+  }
+
+  ownInbox(account: Account, id: string): Inbox {
+    const i = this.store.inbox(id);
+    if (!i || i.account_id !== account.id || i.status === "deleted") throw new ApiError(404, "not_found", "No such inbox on this account");
+    return i;
+  }
+
+  deleteInbox(account: Account, id: string): void {
+    const i = this.ownInbox(account, id);
+    this.store.setInboxStatus(i.id, "deleted", "deleted by owner");
+    this.store.deleteSigningKeys(i.id);
+  }
+
+  rotateToken(account: Account, id: string): string {
+    const i = this.ownInbox(account, id);
+    const token = newSecret("mps_inbox");
+    this.store.setInboxToken(i.id, sha256(token));
+    return token;
+  }
+
+  setAccepts(account: Account, id: string, accepts: unknown): Inbox {
+    const i = this.ownInbox(account, id);
+    this.store.setInboxAccepts(i.id, this.validAccepts(accepts));
+    return this.store.inbox(i.id)!;
+  }
+
+  /**
+   * Publish the agent's PUBLIC intent-signing keys in the domain's
+   * mailpact-keys.json. The private key stays with the agent (the MCP server).
+   */
+  setSigningKeys(account: Account, id: string, keys: unknown): object[] {
+    const i = this.ownInbox(account, id);
+    if (!Array.isArray(keys) || keys.length < 1 || keys.length > 3) throw new ApiError(400, "invalid_keys", "keys must be a list of 1 to 3 public JWKs (old and new during a key change)");
+    const v = validateKeysFile({ mailpact: "0.1", keys });
+    if (!v.ok) throw new ApiError(400, "invalid_keys", v.errors.join("; "));
+    const clean: JWK[] = [];
+    for (const k of keys as JWK[]) {
+      const kid = k.kid;
+      if (typeof kid !== "string" || !/^[A-Za-z0-9._-]{1,64}$/.test(kid)) throw new ApiError(400, "invalid_keys", "Each key needs a kid of 1-64 letters, digits, dots, dashes or underscores");
+      const okp = k.kty === "OKP" && k.crv === "Ed25519" && typeof k.x === "string";
+      const ec = k.kty === "EC" && k.crv === "P-256" && typeof k.x === "string" && typeof k.y === "string";
+      if (!okp && !ec) throw new ApiError(400, "invalid_keys", "Keys must be Ed25519 (recommended) or P-256 public keys");
+      const owner = this.store.signingKey(kid);
+      if (owner && owner.inbox_id !== i.id) throw new ApiError(409, "kid_taken", `Key id ${kid} is already used by another inbox`);
+      clean.push(okp ? { kty: "OKP", crv: "Ed25519", x: k.x!, kid, use: "sig", alg: "EdDSA" } : { kty: "EC", crv: "P-256", x: k.x!, y: k.y!, kid, use: "sig", alg: "ES256" });
+    }
+    this.store.deleteSigningKeys(i.id);
+    for (const k of clean) this.store.upsertSigningKey(k.kid!, i.id, i.domain, k, this.now());
+    return clean;
+  }
+
+  // ---------------------------------------------------------------------------
+  // Limits
+
+  private sendLimit(inbox: Inbox, account: Account): number {
+    return account.status === "active" ? this.cfg.limits.sendsPerInboxPerDay : this.cfg.limits.sendsPerInboxPerDayUnverified;
+  }
+
+  usage(inbox: Inbox): UsageReport {
+    const account = this.store.account(inbox.account_id)!;
+    const day = utcDay(this.now());
+    return {
+      day,
+      resets_at: nextReset(this.now()),
+      sent: this.store.usage(`send:${inbox.id}`, day),
+      limit: this.sendLimit(inbox, account),
+      account_sent: this.store.usage(`send-acct:${account.id}`, day),
+      account_limit: this.cfg.limits.sendsPerAccountPerDay,
+    };
+  }
+
+  private pause(inbox: Inbox, reason: string): void {
+    this.store.setInboxStatus(inbox.id, "paused", reason);
+  }
+
+  // ---------------------------------------------------------------------------
+  // Sending
+
+  /** The agent sends a complete message (POST /v0/messages). Each recipient counts once against the daily limit. */
+  async send(inbox: Inbox, raw: Buffer, envelope: { from?: unknown; to?: unknown }): Promise<SendOutcome> {
+    const account = this.store.account(inbox.account_id)!;
+    if (account.status === "suspended") throw new ApiError(403, "suspended", "This account is suspended");
+    if (inbox.status !== "active") throw new ApiError(403, "inbox_paused", `This inbox cannot send right now: ${inbox.pause_reason ?? inbox.status}. Contact abuse@${this.cfg.serviceDomain}.`);
+    if (raw.length > this.cfg.limits.maxMessageBytes) throw new ApiError(413, "too_large", `Messages can be at most ${this.cfg.limits.maxMessageBytes} bytes`);
+    if (typeof envelope.from !== "string" || !sameAddress(envelope.from, inbox.address)) throw new ApiError(403, "wrong_sender", `This token can only send as ${inbox.address}`);
+    if (!Array.isArray(envelope.to) || envelope.to.length === 0 || !envelope.to.every(isEmail)) throw new ApiError(400, "invalid_recipients", "to must be a list of email addresses");
+    const rcpts = [...new Set((envelope.to as string[]).map((a) => a.toLowerCase()))];
+    if (rcpts.length > this.cfg.limits.maxRecipientsPerMessage)
+      throw new ApiError(400, "too_many_recipients", `At most ${this.cfg.limits.maxRecipientsPerMessage} recipients per message`);
+
+    const msg = parseMessage(raw);
+    if (!msg.from || !sameAddress(msg.from.address, inbox.address)) throw new ApiError(403, "wrong_sender", `The From header must be ${inbox.address}`);
+    if (!msg.disclosure.isAgent || msg.disclosure.version === undefined)
+      throw new ApiError(400, "not_disclosed", "Every message must disclose that an AI agent sent it (Agent-of and Mailpact-Version headers). The Mailpact library and MCP server add them for you.");
+    if (!msg.disclosure.agentOf.some((a) => sameAddress(a.address, account.owner_email)))
+      throw new ApiError(400, "owner_not_disclosed", `Agent-of must include the account owner, ${account.owner_email}: the person responsible for this agent`);
+    if (!msg.messageId) throw new ApiError(400, "no_message_id", "The message needs a Message-ID header");
+    if (msg.headers.some((h) => h.name.toLowerCase() === "bcc")) throw new ApiError(400, "bcc_header", "Remove the Bcc header; put hidden recipients only in the envelope");
+
+    const reasons: Record<string, string> = {};
+    const allowed: string[] = [];
+    for (const r of rcpts) {
+      if (this.store.isSuppressed(inbox.id, r)) reasons[r] = "this person asked this agent to stop (STOP)";
+      else allowed.push(r);
+    }
+
+    const day = utcDay(this.now());
+    const u = this.usage(inbox);
+    if (allowed.length && (u.sent + allowed.length > u.limit || u.account_sent + allowed.length > u.account_limit)) {
+      const which = u.sent + allowed.length > u.limit ? `this inbox's ${u.limit}` : `this account's ${u.account_limit}`;
+      throw new ApiError(429, "daily_limit", `Sending this would go over ${which} messages per day (each recipient counts once). Limits reset at midnight UTC.`, {
+        resets_at: u.resets_at,
+        sent_today: u.sent,
+        limit: u.limit,
+      });
+    }
+
+    const signed = await this.dkimSignFor(inbox.domain, raw, dkimHeadersToSign(msg.headers));
+    const local: string[] = [];
+    const remote: string[] = [];
+    for (const r of allowed) (this.store.inboxByAddress(r) || this.isHostedDomain(r) ? local : remote).push(r);
+    const accepted: string[] = [];
+    const rejected: string[] = Object.keys(reasons);
+
+    if (local.length) {
+      const res = await this.receive(signed, { ip: "127.0.0.1", helo: this.cfg.mailHost, mailFrom: inbox.address, rcpts: local });
+      for (const r of local) {
+        if (res.delivered.includes(r)) accepted.push(r);
+        else {
+          rejected.push(r);
+          reasons[r] = res.refused[r] ?? "not delivered";
+        }
+      }
+    }
+    if (remote.length) {
+      try {
+        const res = await this.transport.deliver(signed, inbox.address, remote);
+        accepted.push(...res.accepted.map((a) => a.toLowerCase()));
+        for (const r of res.rejected) {
+          rejected.push(r.toLowerCase());
+          reasons[r.toLowerCase()] = this.transport.kind === "none" ? "this service does not send to outside addresses yet" : "refused by the receiving server";
+        }
+      } catch (e) {
+        for (const r of remote) {
+          rejected.push(r);
+          reasons[r] = `delivery failed: ${(e as Error).message}`;
+        }
+      }
+    }
+
+    if (accepted.length) {
+      this.store.addUsage(`send:${inbox.id}`, day, accepted.length);
+      this.store.addUsage(`send-acct:${account.id}`, day, accepted.length);
+    }
+    const bad = rejected.filter((r) => !this.store.isSuppressed(inbox.id, r)).length;
+    if (bad && this.store.addUsage(`reject:${inbox.id}`, day, bad) >= this.cfg.limits.rejectsBeforePause)
+      this.pause(inbox, "too many rejected recipients today (possible spam or a bad address list)");
+
+    const id = newId("msg");
+    this.store.insertMessage(
+      {
+        id,
+        inbox_id: inbox.id,
+        direction: "out",
+        from_addr: inbox.address,
+        subject: msg.subject ?? null,
+        date: msg.date ?? null,
+        size: signed.length,
+        seen: true,
+        created_at: this.now(),
+        message_id: msg.messageId,
+        conformance: msg.conformance,
+        recipients: rcpts,
+      },
+      signed,
+    );
+    return { id, accepted, rejected, reasons };
+  }
+
+  private isHostedDomain(address: string): boolean {
+    const d = this.store.domain(address.split("@")[1] ?? "");
+    return !!d && (d.status === "verified" || d.account_id === null);
+  }
+
+  private async dkimSignFor(domainName: string, raw: Buffer, headerList: string[]): Promise<Buffer> {
+    const d = this.store.domain(domainName);
+    if (!d) throw new Error(`No DKIM key for ${domainName}`);
+    const res = await dkimSign(raw, {
+      canonicalization: "relaxed/relaxed",
+      headerList,
+      signatureData: [{ signingDomain: d.name, selector: d.dkim_selector, privateKey: d.dkim_private_pem }],
+    });
+    if (res.errors.length || !res.signatures) throw new Error(`DKIM signing failed for ${domainName}`);
+    return Buffer.concat([Buffer.from(res.signatures, "latin1"), raw]);
+  }
+
+  /** Mail the service itself sends (confirmation codes). Not agent mail, so no Mailpact headers. */
+  private async sendSystemMail(to: string, subject: string, text: string): Promise<void> {
+    const from = `noreply@${this.cfg.serviceDomain}`;
+    const raw = Buffer.from(
+      [
+        `From: ${this.cfg.serviceName} <${from}>`,
+        `To: <${to}>`,
+        `Subject: ${subject}`,
+        `Date: ${new Date(this.now()).toUTCString().replace("GMT", "+0000")}`,
+        `Message-ID: <${newId("sys")}@${this.cfg.serviceDomain}>`,
+        "Auto-Submitted: auto-generated",
+        "MIME-Version: 1.0",
+        "Content-Type: text/plain; charset=utf-8",
+        "Content-Transfer-Encoding: 8bit",
+        "",
+        text.replace(/\r?\n/g, "\r\n"),
+      ].join("\r\n"),
+      "utf8",
+    );
+    const signed = await this.dkimSignFor(this.cfg.serviceDomain, raw, ["From", "To", "Subject", "Date", "Message-ID"]);
+    await this.transport.deliver(signed, from, [to]);
+  }
+
+  // ---------------------------------------------------------------------------
+  // Receiving
+
+  /** Can this recipient take mail from this sender right now? Returns an SMTP-style refusal or null. */
+  checkRecipient(rcpt: string, mailFrom: string): { code: number; message: string } | null {
+    const inbox = this.store.inboxByAddress(rcpt);
+    if (!inbox) return { code: 550, message: "No such mailbox here" };
+    const day = utcDay(this.now());
+    if (this.store.usage(`recv:${inbox.id}`, day) >= this.cfg.limits.receivesPerInboxPerDay) return { code: 452, message: "This mailbox has received too much mail today; try tomorrow" };
+    if (mailFrom && this.store.usage(`recv:${inbox.id}:${mailFrom.toLowerCase()}`, day) >= this.cfg.limits.receivesPerSenderPerDay)
+      return { code: 452, message: "You have sent this mailbox too much mail today; try tomorrow" };
+    return null;
+  }
+
+  /**
+   * Accept a message for one or more local inboxes: remove any forged
+   * Authentication-Results claiming to be ours, check DKIM/SPF/DMARC, add our
+   * own Authentication-Results, store it, and honour STOP requests.
+   */
+  async receive(raw: Buffer, ctx: ReceiveContext): Promise<{ delivered: string[]; refused: Record<string, string> }> {
+    const refused: Record<string, string> = {};
+    if (raw.length > this.cfg.limits.maxMessageBytes) {
+      for (const r of ctx.rcpts) refused[r] = "message too large";
+      return { delivered: [], refused };
+    }
+    const authservId = this.cfg.mailHost.toLowerCase();
+    const cleaned = stripHeaders(raw, (name, value) => {
+      if (name.toLowerCase() !== "authentication-results") return false;
+      const id = value.replace(/\([^)]*\)/g, " ").trim().split(/[\s;]+/)[0]?.toLowerCase();
+      return id === authservId;
+    });
+    const auth = await authenticate(cleaned, {
+      ip: ctx.ip,
+      helo: ctx.helo,
+      sender: ctx.mailFrom,
+      mta: this.cfg.mailHost,
+      resolver: this.resolver as never,
+      disableBimi: true,
+    });
+    const stored = Buffer.concat([Buffer.from(auth.headers, "latin1"), cleaned]);
+    const msg = parseMessage(stored);
+    const fromAddr = msg.from?.address ?? null;
+    const stop = !!fromAddr && (isStopRequest(msg.text) || (inspectUnverifiedIntent(msg) as { type?: unknown } | undefined)?.type === "mailpact.stop" || this.intentIsStop(msg));
+
+    const day = utcDay(this.now());
+    const delivered: string[] = [];
+    for (const rcpt of ctx.rcpts) {
+      const refusal = this.checkRecipient(rcpt, ctx.mailFrom);
+      if (refusal) {
+        refused[rcpt] = refusal.message;
+        continue;
+      }
+      const inbox = this.store.inboxByAddress(rcpt)!;
+      this.store.insertMessage(
+        {
+          id: newId("msg"),
+          inbox_id: inbox.id,
+          direction: "in",
+          from_addr: fromAddr,
+          subject: msg.subject ?? null,
+          date: msg.date ?? null,
+          size: stored.length,
+          seen: false,
+          created_at: this.now(),
+          message_id: msg.messageId ?? null,
+          conformance: msg.conformance,
+          recipients: [rcpt],
+        },
+        stored,
+      );
+      this.store.addUsage(`recv:${inbox.id}`, day);
+      if (ctx.mailFrom) this.store.addUsage(`recv:${inbox.id}:${ctx.mailFrom.toLowerCase()}`, day);
+      if (stop && fromAddr) this.store.suppress(inbox.id, fromAddr, "replied STOP", this.now());
+      delivered.push(rcpt);
+    }
+    return { delivered, refused };
+  }
+
+  private intentIsStop(msg: ReturnType<typeof parseMessage>): boolean {
+    const j = inspectUnverifiedIntent(msg) as { "@graph"?: { type?: unknown }[] } | undefined;
+    return Array.isArray(j?.["@graph"]) && j["@graph"].some((n) => n?.type === "mailpact.stop");
+  }
+
+  // ---------------------------------------------------------------------------
+  // Mailpact discovery documents
+
+  /** The /.well-known/mailpact.json policy for a domain this service hosts. */
+  policy(domainName: string): MailpactPolicy | undefined {
+    const d = this.store.domain(domainName);
+    if (!d || (d.status !== "verified" && d.account_id !== null)) return undefined;
+    const addresses: Record<string, string[]> = {};
+    for (const i of this.store.inboxesOnDomain(d.name)) if (i.accepts.length) addresses[i.address] = i.accepts;
+    return {
+      mailpact: "0.1",
+      accepts_agent_mail: true,
+      addresses,
+      default: "human",
+      rate_limit: { per_sender_per_day: this.cfg.limits.receivesPerSenderPerDay },
+      keys: keysUrl(this.cfg, d.name),
+      abuse_contact: `abuse@${this.cfg.serviceDomain}`,
+    };
+  }
+
+  keys(domainName: string): object | undefined {
+    if (!this.policy(domainName)) return undefined;
+    return buildKeysFile(this.store.signingKeysOnDomain(domainName) as Parameters<typeof buildKeysFile>[0]);
+  }
+
+  // ---------------------------------------------------------------------------
+  // Abuse
+
+  report(input: { address?: unknown; reason?: unknown; reporter?: unknown; message_id?: unknown }, ip: string): { id: string } {
+    if (!isEmail(input.address)) throw new ApiError(400, "invalid_address", "address must be the agent address you are reporting");
+    if (typeof input.reason !== "string" || input.reason.trim().length < 3) throw new ApiError(400, "invalid_reason", "Say briefly what happened");
+    const day = utcDay(this.now());
+    if (this.store.addUsage(`report-ip:${ip}`, day) > 20) throw new ApiError(429, "report_limit", "Too many reports from this network today");
+    const messageId = typeof input.message_id === "string" ? input.message_id.slice(0, 300) : null;
+    const inbox = this.store.inboxByAddress(input.address);
+    const reporter = isEmail(input.reporter) ? input.reporter.toLowerCase() : `ip:${ip}`;
+    const id = newId("rpt");
+    this.store.insertReport({ id, inbox_id: inbox?.id ?? null, address: input.address.toLowerCase(), reporter, reason: input.reason.slice(0, 2000), message_id: messageId, reporter_ip: ip, created_at: this.now() });
+    if (inbox && inbox.status === "active" && this.store.distinctReporters(inbox.id) >= this.cfg.limits.reportsBeforePause)
+      this.pause(inbox, "several abuse reports; paused until an operator reviews it");
+    return { id };
+  }
+
+  // Operator actions (CLI) ----------------------------------------------------
+  suspendAccount(id: string): void {
+    this.store.setAccountStatus(id, "suspended");
+  }
+  resumeInbox(address: string): void {
+    const i = this.store.inboxByAddress(address);
+    if (!i) throw new Error(`No inbox ${address}`);
+    this.store.setInboxStatus(i.id, "active", null);
+  }
+  /** New token for any inbox (the operator uses this for abuse@ and postmaster@). */
+  operatorToken(address: string): string {
+    const i = this.store.inboxByAddress(address);
+    if (!i) throw new Error(`No inbox ${address}`);
+    const token = newSecret("mps_inbox");
+    this.store.setInboxToken(i.id, sha256(token));
+    return token;
+  }
+  activateAccount(id: string): void {
+    this.store.setAccountStatus(id, "active");
+  }
+}
+
+const defaultResolver: DnsResolver = async (name, rr) => {
+  const { promises } = await import("node:dns");
+  return (await promises.resolve(name, rr)) as string[][] | string[];
+};

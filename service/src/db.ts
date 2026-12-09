@@ -1,0 +1,373 @@
+/**
+ * Storage: one SQLite file (Node's built-in node:sqlite, so nothing to install).
+ * Secrets (API keys, inbox tokens, verification codes) are stored only as
+ * SHA-256 hashes; the plain value is shown once, when it is created.
+ */
+import { mkdirSync } from "node:fs";
+import { dirname } from "node:path";
+import { DatabaseSync } from "node:sqlite";
+
+export type AccountStatus = "pending" | "active" | "suspended";
+export type InboxStatus = "active" | "paused" | "deleted";
+export type DomainStatus = "pending" | "verified";
+
+export interface Account {
+  id: string;
+  owner_email: string;
+  owner_name: string | null;
+  status: AccountStatus;
+  created_at: number;
+}
+
+export interface Domain {
+  name: string;
+  /** null for the service's own domain. */
+  account_id: string | null;
+  status: DomainStatus;
+  verify_token: string;
+  dkim_selector: string;
+  dkim_private_pem: string;
+  dkim_public_b64: string;
+  created_at: number;
+  verified_at: number | null;
+}
+
+export interface Inbox {
+  id: string;
+  account_id: string;
+  local_part: string;
+  domain: string;
+  address: string;
+  display_name: string | null;
+  status: InboxStatus;
+  pause_reason: string | null;
+  /** Intent type patterns this inbox accepts, published in the Mailpact policy. */
+  accepts: string[];
+  created_at: number;
+}
+
+export interface StoredMessage {
+  id: string;
+  inbox_id: string;
+  direction: "in" | "out";
+  from_addr: string | null;
+  subject: string | null;
+  date: string | null;
+  size: number;
+  seen: boolean;
+  created_at: number;
+  message_id: string | null;
+  conformance: string | null;
+  recipients: string[];
+}
+
+const SCHEMA = `
+CREATE TABLE IF NOT EXISTS accounts (
+  id TEXT PRIMARY KEY,
+  owner_email TEXT NOT NULL,
+  owner_name TEXT,
+  api_key_hash TEXT NOT NULL UNIQUE,
+  status TEXT NOT NULL,
+  verify_code_hash TEXT,
+  signup_ip TEXT,
+  created_at INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS domains (
+  name TEXT PRIMARY KEY,
+  account_id TEXT,
+  status TEXT NOT NULL,
+  verify_token TEXT NOT NULL,
+  dkim_selector TEXT NOT NULL,
+  dkim_private_pem TEXT NOT NULL,
+  dkim_public_b64 TEXT NOT NULL,
+  created_at INTEGER NOT NULL,
+  verified_at INTEGER
+);
+CREATE TABLE IF NOT EXISTS inboxes (
+  id TEXT PRIMARY KEY,
+  account_id TEXT NOT NULL,
+  local_part TEXT NOT NULL,
+  domain TEXT NOT NULL,
+  address TEXT NOT NULL UNIQUE,
+  display_name TEXT,
+  token_hash TEXT NOT NULL UNIQUE,
+  status TEXT NOT NULL,
+  pause_reason TEXT,
+  accepts TEXT NOT NULL,
+  created_at INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS signing_keys (
+  kid TEXT PRIMARY KEY,
+  inbox_id TEXT NOT NULL,
+  domain TEXT NOT NULL,
+  jwk TEXT NOT NULL,
+  created_at INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS messages (
+  id TEXT PRIMARY KEY,
+  inbox_id TEXT NOT NULL,
+  direction TEXT NOT NULL,
+  from_addr TEXT,
+  subject TEXT,
+  date TEXT,
+  size INTEGER NOT NULL,
+  seen INTEGER NOT NULL DEFAULT 0,
+  raw BLOB NOT NULL,
+  created_at INTEGER NOT NULL,
+  message_id TEXT,
+  conformance TEXT,
+  recipients TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS messages_inbox ON messages (inbox_id, direction, created_at);
+CREATE TABLE IF NOT EXISTS usage (
+  subject TEXT NOT NULL,
+  day TEXT NOT NULL,
+  count INTEGER NOT NULL,
+  PRIMARY KEY (subject, day)
+);
+CREATE TABLE IF NOT EXISTS suppressions (
+  inbox_id TEXT NOT NULL,
+  address TEXT NOT NULL,
+  reason TEXT NOT NULL,
+  created_at INTEGER NOT NULL,
+  PRIMARY KEY (inbox_id, address)
+);
+CREATE TABLE IF NOT EXISTS abuse_reports (
+  id TEXT PRIMARY KEY,
+  inbox_id TEXT,
+  address TEXT NOT NULL,
+  reporter TEXT NOT NULL,
+  reason TEXT NOT NULL,
+  message_id TEXT,
+  reporter_ip TEXT,
+  created_at INTEGER NOT NULL
+);
+`;
+
+type Row = Record<string, unknown>;
+
+function toInbox(r: Row | undefined): Inbox | undefined {
+  if (!r) return undefined;
+  return {
+    id: r.id as string,
+    account_id: r.account_id as string,
+    local_part: r.local_part as string,
+    domain: r.domain as string,
+    address: r.address as string,
+    display_name: (r.display_name as string | null) ?? null,
+    status: r.status as InboxStatus,
+    pause_reason: (r.pause_reason as string | null) ?? null,
+    accepts: JSON.parse(r.accepts as string) as string[],
+    created_at: Number(r.created_at),
+  };
+}
+
+function toAccount(r: Row | undefined): Account | undefined {
+  if (!r) return undefined;
+  return {
+    id: r.id as string,
+    owner_email: r.owner_email as string,
+    owner_name: (r.owner_name as string | null) ?? null,
+    status: r.status as AccountStatus,
+    created_at: Number(r.created_at),
+  };
+}
+
+function toDomain(r: Row | undefined): Domain | undefined {
+  if (!r) return undefined;
+  return {
+    name: r.name as string,
+    account_id: (r.account_id as string | null) ?? null,
+    status: r.status as DomainStatus,
+    verify_token: r.verify_token as string,
+    dkim_selector: r.dkim_selector as string,
+    dkim_private_pem: r.dkim_private_pem as string,
+    dkim_public_b64: r.dkim_public_b64 as string,
+    created_at: Number(r.created_at),
+    verified_at: r.verified_at === null || r.verified_at === undefined ? null : Number(r.verified_at),
+  };
+}
+
+function toMessage(r: Row): StoredMessage {
+  return {
+    id: r.id as string,
+    inbox_id: r.inbox_id as string,
+    direction: r.direction as "in" | "out",
+    from_addr: (r.from_addr as string | null) ?? null,
+    subject: (r.subject as string | null) ?? null,
+    date: (r.date as string | null) ?? null,
+    size: Number(r.size),
+    seen: Number(r.seen) === 1,
+    created_at: Number(r.created_at),
+    message_id: (r.message_id as string | null) ?? null,
+    conformance: (r.conformance as string | null) ?? null,
+    recipients: JSON.parse(r.recipients as string) as string[],
+  };
+}
+
+export class Store {
+  readonly db: DatabaseSync;
+  constructor(path: string) {
+    if (path !== ":memory:") mkdirSync(dirname(path), { recursive: true });
+    this.db = new DatabaseSync(path);
+    this.db.exec("PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON;");
+    this.db.exec(SCHEMA);
+  }
+  close(): void {
+    this.db.close();
+  }
+
+  // Accounts -----------------------------------------------------------------
+  insertAccount(a: Account & { api_key_hash: string; verify_code_hash: string | null; signup_ip: string | null }): void {
+    this.db
+      .prepare("INSERT INTO accounts (id, owner_email, owner_name, api_key_hash, status, verify_code_hash, signup_ip, created_at) VALUES (?,?,?,?,?,?,?,?)")
+      .run(a.id, a.owner_email, a.owner_name, a.api_key_hash, a.status, a.verify_code_hash, a.signup_ip, a.created_at);
+  }
+  accountByKeyHash(hash: string): Account | undefined {
+    return toAccount(this.db.prepare("SELECT * FROM accounts WHERE api_key_hash = ?").get(hash) as Row | undefined);
+  }
+  account(id: string): Account | undefined {
+    return toAccount(this.db.prepare("SELECT * FROM accounts WHERE id = ?").get(id) as Row | undefined);
+  }
+  accountVerifyHash(id: string): string | null {
+    const r = this.db.prepare("SELECT verify_code_hash FROM accounts WHERE id = ?").get(id) as Row | undefined;
+    return (r?.verify_code_hash as string | null) ?? null;
+  }
+  setAccountStatus(id: string, status: AccountStatus): void {
+    this.db.prepare("UPDATE accounts SET status = ?, verify_code_hash = CASE WHEN ? = 'active' THEN NULL ELSE verify_code_hash END WHERE id = ?").run(status, status, id);
+  }
+
+  // Domains ------------------------------------------------------------------
+  insertDomain(d: Domain): void {
+    this.db
+      .prepare("INSERT INTO domains (name, account_id, status, verify_token, dkim_selector, dkim_private_pem, dkim_public_b64, created_at, verified_at) VALUES (?,?,?,?,?,?,?,?,?)")
+      .run(d.name, d.account_id, d.status, d.verify_token, d.dkim_selector, d.dkim_private_pem, d.dkim_public_b64, d.created_at, d.verified_at);
+  }
+  domain(name: string): Domain | undefined {
+    return toDomain(this.db.prepare("SELECT * FROM domains WHERE name = ?").get(name.toLowerCase()) as Row | undefined);
+  }
+  domainsOf(accountId: string): Domain[] {
+    return (this.db.prepare("SELECT * FROM domains WHERE account_id = ? ORDER BY name").all(accountId) as Row[]).map((r) => toDomain(r)!);
+  }
+  markDomainVerified(name: string, at: number): void {
+    this.db.prepare("UPDATE domains SET status = 'verified', verified_at = ? WHERE name = ?").run(at, name);
+  }
+  deleteDomain(name: string): void {
+    this.db.prepare("DELETE FROM domains WHERE name = ?").run(name);
+  }
+
+  // Inboxes ------------------------------------------------------------------
+  insertInbox(i: Inbox & { token_hash: string }): void {
+    this.db
+      .prepare("INSERT INTO inboxes (id, account_id, local_part, domain, address, display_name, token_hash, status, pause_reason, accepts, created_at) VALUES (?,?,?,?,?,?,?,?,?,?,?)")
+      .run(i.id, i.account_id, i.local_part, i.domain, i.address, i.display_name, i.token_hash, i.status, i.pause_reason, JSON.stringify(i.accepts), i.created_at);
+  }
+  inbox(id: string): Inbox | undefined {
+    return toInbox(this.db.prepare("SELECT * FROM inboxes WHERE id = ?").get(id) as Row | undefined);
+  }
+  inboxByAddress(address: string): Inbox | undefined {
+    return toInbox(this.db.prepare("SELECT * FROM inboxes WHERE address = ? AND status != 'deleted'").get(address.toLowerCase()) as Row | undefined);
+  }
+  /** Any inbox ever created at this address, deleted ones included (addresses are never reused). */
+  addressTaken(address: string): boolean {
+    return this.db.prepare("SELECT 1 FROM inboxes WHERE address = ?").get(address.toLowerCase()) !== undefined;
+  }
+  inboxByTokenHash(hash: string): Inbox | undefined {
+    return toInbox(this.db.prepare("SELECT * FROM inboxes WHERE token_hash = ? AND status != 'deleted'").get(hash) as Row | undefined);
+  }
+  inboxesOf(accountId: string): Inbox[] {
+    return (this.db.prepare("SELECT * FROM inboxes WHERE account_id = ? AND status != 'deleted' ORDER BY created_at").all(accountId) as Row[]).map((r) => toInbox(r)!);
+  }
+  inboxesOnDomain(domain: string): Inbox[] {
+    return (this.db.prepare("SELECT * FROM inboxes WHERE domain = ? AND status = 'active' ORDER BY address").all(domain) as Row[]).map((r) => toInbox(r)!);
+  }
+  setInboxStatus(id: string, status: InboxStatus, reason: string | null): void {
+    this.db.prepare("UPDATE inboxes SET status = ?, pause_reason = ? WHERE id = ?").run(status, reason, id);
+  }
+  setInboxToken(id: string, hash: string): void {
+    this.db.prepare("UPDATE inboxes SET token_hash = ? WHERE id = ?").run(hash, id);
+  }
+  setInboxAccepts(id: string, accepts: string[]): void {
+    this.db.prepare("UPDATE inboxes SET accepts = ? WHERE id = ?").run(JSON.stringify(accepts), id);
+  }
+
+  // Signing keys (public only) ----------------------------------------------
+  upsertSigningKey(kid: string, inboxId: string, domain: string, jwk: object, at: number): void {
+    this.db.prepare("INSERT OR REPLACE INTO signing_keys (kid, inbox_id, domain, jwk, created_at) VALUES (?,?,?,?,?)").run(kid, inboxId, domain, JSON.stringify(jwk), at);
+  }
+  signingKey(kid: string): { inbox_id: string; domain: string } | undefined {
+    return this.db.prepare("SELECT inbox_id, domain FROM signing_keys WHERE kid = ?").get(kid) as { inbox_id: string; domain: string } | undefined;
+  }
+  signingKeysOnDomain(domain: string): object[] {
+    const rows = this.db
+      .prepare("SELECT k.jwk FROM signing_keys k JOIN inboxes i ON i.id = k.inbox_id WHERE k.domain = ? AND i.status = 'active' ORDER BY k.kid")
+      .all(domain) as Row[];
+    return rows.map((r) => JSON.parse(r.jwk as string) as object);
+  }
+  deleteSigningKeys(inboxId: string): void {
+    this.db.prepare("DELETE FROM signing_keys WHERE inbox_id = ?").run(inboxId);
+  }
+
+  // Messages -----------------------------------------------------------------
+  insertMessage(m: StoredMessage, raw: Uint8Array): void {
+    this.db
+      .prepare("INSERT INTO messages (id, inbox_id, direction, from_addr, subject, date, size, seen, raw, created_at, message_id, conformance, recipients) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)")
+      .run(m.id, m.inbox_id, m.direction, m.from_addr, m.subject, m.date, m.size, m.seen ? 1 : 0, raw, m.created_at, m.message_id, m.conformance, JSON.stringify(m.recipients));
+  }
+  listMessages(inboxId: string, direction: "in" | "out", limit: number, unseenOnly: boolean): StoredMessage[] {
+    const sql = `SELECT id, inbox_id, direction, from_addr, subject, date, size, seen, created_at, message_id, conformance, recipients FROM messages
+      WHERE inbox_id = ? AND direction = ? ${unseenOnly ? "AND seen = 0" : ""} ORDER BY created_at DESC, rowid DESC LIMIT ?`;
+    return (this.db.prepare(sql).all(inboxId, direction, limit) as Row[]).map(toMessage);
+  }
+  messageRaw(inboxId: string, id: string): Uint8Array | undefined {
+    const r = this.db.prepare("SELECT raw FROM messages WHERE inbox_id = ? AND id = ?").get(inboxId, id) as Row | undefined;
+    return r ? new Uint8Array(r.raw as Uint8Array) : undefined;
+  }
+  markSeen(inboxId: string, id: string): boolean {
+    return Number(this.db.prepare("UPDATE messages SET seen = 1 WHERE inbox_id = ? AND id = ?").run(inboxId, id).changes) > 0;
+  }
+  /** The inbox that sent the message with this Message-ID (for abuse reports). */
+  senderOfMessageId(messageId: string): string | undefined {
+    const r = this.db.prepare("SELECT inbox_id FROM messages WHERE direction = 'out' AND message_id = ?").get(messageId) as Row | undefined;
+    return r?.inbox_id as string | undefined;
+  }
+
+  // Daily usage counters -----------------------------------------------------
+  usage(subject: string, day: string): number {
+    const r = this.db.prepare("SELECT count FROM usage WHERE subject = ? AND day = ?").get(subject, day) as Row | undefined;
+    return r ? Number(r.count) : 0;
+  }
+  addUsage(subject: string, day: string, n = 1): number {
+    this.db.prepare("INSERT INTO usage (subject, day, count) VALUES (?,?,?) ON CONFLICT (subject, day) DO UPDATE SET count = count + excluded.count").run(subject, day, n);
+    return this.usage(subject, day);
+  }
+
+  // Suppressions (STOP) ------------------------------------------------------
+  suppress(inboxId: string, address: string, reason: string, at: number): void {
+    this.db.prepare("INSERT OR IGNORE INTO suppressions (inbox_id, address, reason, created_at) VALUES (?,?,?,?)").run(inboxId, address.toLowerCase(), reason, at);
+  }
+  isSuppressed(inboxId: string, address: string): boolean {
+    return this.db.prepare("SELECT 1 FROM suppressions WHERE inbox_id = ? AND address = ?").get(inboxId, address.toLowerCase()) !== undefined;
+  }
+  suppressions(inboxId: string): { address: string; reason: string; created_at: number }[] {
+    return this.db.prepare("SELECT address, reason, created_at FROM suppressions WHERE inbox_id = ? ORDER BY created_at").all(inboxId) as {
+      address: string;
+      reason: string;
+      created_at: number;
+    }[];
+  }
+
+  // Abuse reports --------------------------------------------------------------
+  insertReport(r: { id: string; inbox_id: string | null; address: string; reporter: string; reason: string; message_id: string | null; reporter_ip: string | null; created_at: number }): void {
+    this.db
+      .prepare("INSERT INTO abuse_reports (id, inbox_id, address, reporter, reason, message_id, reporter_ip, created_at) VALUES (?,?,?,?,?,?,?,?)")
+      .run(r.id, r.inbox_id, r.address, r.reporter, r.reason, r.message_id, r.reporter_ip, r.created_at);
+  }
+  distinctReporters(inboxId: string): number {
+    const r = this.db.prepare("SELECT COUNT(DISTINCT reporter) AS n FROM abuse_reports WHERE inbox_id = ?").get(inboxId) as Row;
+    return Number(r.n);
+  }
+  reports(): Row[] {
+    return this.db.prepare("SELECT * FROM abuse_reports ORDER BY created_at DESC").all() as Row[];
+  }
+}
