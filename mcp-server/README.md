@@ -131,4 +131,6 @@ npm run typecheck
 npm run build
 ```
 
+`npm run live-test` runs the server against a real mail server: it creates a free [Ethereal](https://ethereal.email) test inbox (real SMTP and IMAP that catch mail and never deliver it), then sends, holds for approval, reads back, and handles a STOP reply. It needs internet access to `api.nodemailer.com`, `smtp.ethereal.email` and `imap.ethereal.email`, and keeps its files in `./live-test/`.
+
 The tests run two agents (`alice@acme.example`, `bob@globex.example`) against each other through folder mailboxes, with fake DNS and HTTPS, and play the receiving mail server's DKIM verdict.

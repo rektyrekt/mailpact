@@ -3,3 +3,4 @@ dist/
 .mailpact-state/
 mailpact.config.json
 keys/
+live-test/
