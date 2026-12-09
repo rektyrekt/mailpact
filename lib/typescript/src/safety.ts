@@ -1,0 +1,362 @@
+/**
+ * Layer 4: trust and safety helpers for receivers and senders.
+ *
+ * The receiver's decision follows the spec's four checks, in order:
+ *   1. Verified?  2. Consistent?  3. Allowed?  4. Low-stakes?
+ * Only an intent that passes all four is acted on without a person.
+ */
+import { domainOf } from "./address.js";
+import { type AuthResults, MAX_HOPS, checkDkimCoverage, readAuthenticationResults, senderAuthenticated } from "./headers.js";
+import { type Intent, CORE_INTENT_TYPES, typeMatches } from "./intent.js";
+import { type IntentReading, type ParsedMessage, readIntent } from "./message.js";
+import type { KeyResolver, MailpactKeysFile } from "./signature.js";
+
+// ---------------------------------------------------------------------------
+// Human approval
+
+export type ApprovalCategory = "money" | "personal-data" | "contract" | "account-access" | "deletion";
+
+/** Words that suggest each category. Matching is deliberately broad: a false alarm only asks a person. */
+const CATEGORY_WORDS: Record<ApprovalCategory, RegExp> = {
+  money: /\b(pay|payment|payments|paid|payee|invoice|invoices|refund|transfer|wire|amount|price|total|currency|iban|swift|bic|routing|bank|card|billing|purchase|order|charge|remit\w*|payout|wallet|crypto)\b/i,
+  "personal-data": /\b(personal|pii|ssn|social_security|passport|date_of_birth|dob|birth_?date|medical|health|salary|credentials?|confidential|private|home_address|phone_number|tax_id)\b/i,
+  contract: /\b(contract|contracts|agreement|terms|tos|nda|sign|signature|e-?sign|accept_terms|quote_accept|purchase_order)\b/i,
+  "account-access": /\b(password|passwd|passcode|login|mfa|2fa|otp|account|access|permission|permissions|role|roles|forward|forwarding|recovery|api_?key|token|admin)\b/i,
+  deletion: /\b(delete|deletion|remove|erase|purge|destroy|wipe|unsubscribe_all)\b/i,
+};
+
+function wordsOf(value: unknown, depth = 0): string[] {
+  if (depth > 6) return [];
+  if (typeof value === "string") return [value];
+  if (Array.isArray(value)) return value.flatMap((v) => wordsOf(v, depth + 1));
+  if (typeof value === "object" && value !== null)
+    return Object.entries(value).flatMap(([k, v]) => [k, ...wordsOf(v, depth + 1)]);
+  return [];
+}
+
+function normalizeWords(s: string): string {
+  // Split camelCase, dotted and dashed identifiers so "paymentDetails" and "com.acme.pay" match.
+  // Keep a copy with underscores intact so "date_of_birth" matches too.
+  const split = s.replace(/([a-z])([A-Z])/g, "$1 $2").replace(/[.\-/]/g, " ");
+  return `${split} ${split.replace(/_/g, " ")}`;
+}
+
+/**
+ * Which human-approval categories an intent touches. Looks at the type, summary
+ * and every key and string value in data. Add your own classifier with `extra`;
+ * it can only add categories, never remove them.
+ */
+export function approvalCategories(intent: Intent, extra?: (intent: Intent) => ApprovalCategory[]): ApprovalCategory[] {
+  const text = [intent.type, intent.summary, ...wordsOf(intent.data ?? {})].map(normalizeWords).join(" \n ");
+  const found = new Set<ApprovalCategory>();
+  for (const [cat, re] of Object.entries(CATEGORY_WORDS) as [ApprovalCategory, RegExp][]) if (re.test(text)) found.add(cat);
+  for (const c of extra?.(intent) ?? []) found.add(c);
+  return [...found];
+}
+
+/** Types that can run without a person when nothing on the approval list is involved. */
+export const DEFAULT_LOW_STAKES_TYPES = [
+  "info.share",
+  "info.request",
+  "schedule.*",
+  "task.status",
+  "mailpact.ack",
+  "mailpact.reject",
+  "mailpact.stop",
+];
+
+// ---------------------------------------------------------------------------
+// Stop requests
+
+const STOP_PATTERNS = [
+  /^\s*(stop|unsubscribe|remove me|opt[ -]?out|cancel)\b[\s.!]*$/im,
+  /\b(stop|quit|cease)\s+(e-?mailing|messaging|contacting|writing to|sending|spamming)\b/i,
+  /\b(don'?t|do not|never)\s+(e-?mail|message|contact|write to)\s+(me|us)\b/i,
+  /\b(take|remove)\s+(me|us)\s+off\b/i,
+  /\bremove\s+(me|us|my (e-?mail|address))\s+from\b/i,
+  /\bunsubscribe\b/i,
+  /\bno more (e-?mails|messages)\b/i,
+  /\bleave (me|us) alone\b/i,
+];
+
+/** Keep only what the person wrote in this reply, dropping quoted text and signatures. */
+export function newTextOnly(text: string): string {
+  const lines = text.replace(/\r\n/g, "\n").split("\n");
+  const out: string[] = [];
+  for (const line of lines) {
+    if (/^\s*>/.test(line)) continue;
+    if (/^On .+wrote:\s*$/.test(line) || /^-{2,}\s*Original Message\s*-{2,}/i.test(line) || /^From:\s/.test(line)) break;
+    if (/^--\s*$/.test(line)) break;
+    out.push(line);
+  }
+  return out.join("\n");
+}
+
+/**
+ * Does a person's reply ask the agent to stop? The spec says a stop request in
+ * any wording counts. These patterns catch common English wordings; a receiver
+ * can add its own check (for example a language model) with `extra`.
+ * Erring towards "yes" is safe: stopping can only reduce what the agent does.
+ */
+export function isStopRequest(text: string | undefined, extra?: (text: string) => boolean): boolean {
+  if (!text) return false;
+  const fresh = newTextOnly(text);
+  return STOP_PATTERNS.some((re) => re.test(fresh)) || (extra?.(fresh) ?? false);
+}
+
+// ---------------------------------------------------------------------------
+// Replay protection
+
+export interface ReplayStore {
+  /** Returns true if the id was new and has now been recorded. */
+  checkAndRecord(id: string, expiresAt: number): boolean | Promise<boolean>;
+}
+
+/** In-memory replay store that forgets ids once they are older than the max age. */
+export class MemoryReplayStore implements ReplayStore {
+  private seen = new Map<string, number>();
+  constructor(private readonly now: () => number = Date.now) {}
+  checkAndRecord(id: string, expiresAt: number): boolean {
+    const t = this.now();
+    for (const [k, exp] of this.seen) if (exp < t) this.seen.delete(k);
+    if (this.seen.has(id)) return false;
+    this.seen.set(id, expiresAt);
+    return true;
+  }
+}
+
+// ---------------------------------------------------------------------------
+// The receiver decision
+
+export type Action =
+  /** All four checks passed: the agent may act on the intent. */
+  | "act"
+  /** Verified and allowed, but a person must approve (high-stakes, or consistency not confirmed). */
+  | "ask-human"
+  /** Treat as plain information (info.share): unverified, not allowed, or unrecognized. */
+  | "treat-as-info"
+  /** The sender asked to stop, or a person replied asking to stop: add to the stop list. */
+  | "stop";
+
+export interface ReceiverPolicy {
+  /**
+   * Intent types this receiver allows at the receiving address, as patterns
+   * ("schedule.*"). Either a list, or a function for per-sender rules.
+   */
+  allow: string[] | ((type: string, sender: string) => boolean);
+  /** Types that may run without a person when no approval category applies. */
+  lowStakesTypes?: string[];
+  /** Extension types you recognize, in addition to the core catalog. */
+  extensionTypes?: string[];
+  /** Your own approval classifier; it can only add categories. */
+  approvalClassifier?: (intent: Intent) => ApprovalCategory[];
+}
+
+export interface EvaluateOptions {
+  /** The address the message was received at. */
+  receivingAddress: string;
+  /** Public keys of the sender's domain. Give this or keysForDomain. */
+  keys?: MailpactKeysFile | KeyResolver;
+  /** Finds the sender domain's keys, e.g. via discovery (see keysFromDiscovery). */
+  keysForDomain?: (senderDomain: string) => Promise<MailpactKeysFile | KeyResolver | null>;
+  /**
+   * Your mail server's DKIM/SPF/DMARC verdict. Either the parsed results, or the
+   * authserv-id of your own server so the Authentication-Results header can be read.
+   */
+  auth: AuthResults | { trustedAuthservId: string };
+  policy: ReceiverPolicy;
+  replayStore: ReplayStore;
+  /**
+   * Checks that the human body and the intent describe the same request
+   * (for example with a language model). Return "unknown" if you cannot tell.
+   * Without it, verified intents go to a person instead of running automatically.
+   */
+  consistency?: (humanText: string, intent: Intent) => Promise<boolean | "unknown"> | boolean | "unknown";
+  /** Extra stop-request detector for plain-text replies. */
+  stopDetector?: (text: string) => boolean;
+  /** Reject intents created longer ago than this (default 7 days), bounding the replay store. */
+  maxAgeMs?: number;
+  /** Allowed clock skew for "created" in the future (default 5 minutes). */
+  clockSkewMs?: number;
+  now?: () => number;
+}
+
+export interface CheckResult {
+  ok: boolean;
+  reasons: string[];
+}
+
+export interface Decision {
+  action: Action;
+  /** The type the receiver should treat the message as. */
+  effectiveType: string;
+  /** Present only when the intent was verified. */
+  intent?: Intent;
+  reading?: IntentReading;
+  checks: { verified: CheckResult; consistent?: CheckResult; allowed?: CheckResult; lowStakes?: CheckResult & { categories: ApprovalCategory[] } };
+  /** Whether an automated reply is allowed at all (hops limit, verified intent). */
+  mayAutoReply: boolean;
+  /** Reply types the sender said it can handle (only when verified). */
+  replyTypes: string[];
+  /** A suggested automated reply, e.g. mailpact.reject with reason "mismatch". */
+  suggestedReply?: { type: string; data: Record<string, unknown> };
+  reasons: string[];
+}
+
+const DAY = 24 * 60 * 60 * 1000;
+
+/**
+ * Run the spec's receiver checks on a parsed message and decide what to do.
+ * Text in the body, quoted replies and attachments is never treated as
+ * instructions; only a verified intent's type and data are.
+ */
+export async function evaluateIncoming(msg: ParsedMessage, opts: EvaluateOptions): Promise<Decision> {
+  const now = opts.now?.() ?? Date.now();
+  const reasons: string[] = [];
+  const base = { replyTypes: [] as string[], mayAutoReply: false };
+
+  // 0. Stop requests from people, in any wording. Checked first and without
+  // verification, because stopping can only reduce what the agent does.
+  if (!msg.disclosure.isAgent && isStopRequest(msg.text, opts.stopDetector)) {
+    return { ...base, action: "stop", effectiveType: "mailpact.stop", checks: { verified: { ok: false, reasons: ["plain-text stop request"] } }, reasons: ["a person asked the agent to stop"] };
+  }
+
+  // 1. Verified?
+  const verified: string[] = [];
+  const fromAddr = msg.from?.address ?? "";
+  const auth = "trustedAuthservId" in opts.auth ? readAuthenticationResults(msg.headers, opts.auth.trustedAuthservId) : opts.auth;
+  if (!senderAuthenticated(auth, fromAddr)) verified.push("DKIM/DMARC did not pass with alignment to the From domain");
+  if (msg.disclosure.isAgent) {
+    const cov = checkDkimCoverage(msg.headers, fromAddr);
+    if (!cov.ok) verified.push(`DKIM signature does not cover: ${cov.missing.join(", ")}`);
+  }
+  let keys: MailpactKeysFile | KeyResolver | null = opts.keys ?? null;
+  if (!keys && opts.keysForDomain && fromAddr) {
+    try {
+      keys = await opts.keysForDomain(domainOf(fromAddr));
+    } catch {
+      keys = null;
+    }
+  }
+  const reading = keys
+    ? await readIntent(msg, {
+        keys,
+        receivingAddress: opts.receivingAddress,
+        recognizedTypes: [...CORE_INTENT_TYPES, ...(opts.policy.extensionTypes ?? [])],
+      })
+    : ({ status: msg.intentPart ? "bad-signature" : "none", effectiveType: "info.share", reasons: ["no keys found for the sender domain"] } as IntentReading);
+  if (reading.status !== "verified") verified.push(...reading.reasons);
+  const intent = reading.intent;
+  if (intent) {
+    const created = Date.parse(intent.created);
+    if (created > now + (opts.clockSkewMs ?? 5 * 60 * 1000)) verified.push("intent was created in the future");
+    if (now - created > (opts.maxAgeMs ?? 7 * DAY)) verified.push("intent is too old");
+    if (intent.expires && Date.parse(intent.expires) <= now) verified.push("intent has expired");
+  }
+  if (verified.length === 0 && intent) {
+    const fresh = await opts.replayStore.checkAndRecord(intent.id, Date.parse(intent.created) + (opts.maxAgeMs ?? 7 * DAY));
+    if (!fresh) verified.push("intent id was already processed (replay)");
+  }
+  if (verified.length > 0 || !intent) {
+    if (!msg.intentPart) verified.push("message carries no intent");
+    return { ...base, action: "treat-as-info", effectiveType: "info.share", reading, checks: { verified: { ok: false, reasons: verified } }, reasons: verified };
+  }
+  const checks: Decision["checks"] = { verified: { ok: true, reasons: [] } };
+  const mayAutoReply = msg.disclosure.hops < MAX_HOPS;
+  const replyTypes = intent.reply_types ?? [];
+  const common = { intent, reading, mayAutoReply, replyTypes };
+
+  // A verified mailpact.stop always wins.
+  if (intent.type === "mailpact.stop") return { ...common, action: "stop", effectiveType: "mailpact.stop", checks, reasons: ["sender sent mailpact.stop"] };
+
+  // Unrecognized types are treated as info.share.
+  if (reading.effectiveType === "info.share" && intent.type !== "info.share") reasons.push(`type ${intent.type} is not recognized; treating as info.share`);
+
+  // 2. Consistent?
+  const verdict = opts.consistency ? await opts.consistency(msg.text ?? "", intent) : "unknown";
+  if (verdict === false) {
+    checks.consistent = { ok: false, reasons: ["the human body and the intent describe different requests"] };
+    return {
+      ...common,
+      action: "treat-as-info",
+      effectiveType: "info.share",
+      checks,
+      suggestedReply: { type: "mailpact.reject", data: { reason: "mismatch" } },
+      reasons: [...reasons, ...checks.consistent.reasons],
+    };
+  }
+  checks.consistent = verdict === true ? { ok: true, reasons: [] } : { ok: false, reasons: ["consistency was not checked"] };
+
+  // 3. Allowed?
+  const type = reading.effectiveType;
+  const sender = intent.from;
+  const allowed = typeof opts.policy.allow === "function" ? opts.policy.allow(type, sender) : opts.policy.allow.some((p) => typeMatches(p, type));
+  checks.allowed = allowed ? { ok: true, reasons: [] } : { ok: false, reasons: [`policy does not allow ${type} here`] };
+  if (!allowed) return { ...common, action: "treat-as-info", effectiveType: "info.share", checks, reasons: [...reasons, ...checks.allowed.reasons] };
+
+  // 4. Low-stakes?
+  const categories = approvalCategories(intent, opts.policy.approvalClassifier);
+  const low: string[] = [];
+  if (categories.length) low.push(`needs human approval: ${categories.join(", ")}`);
+  if (intent.requires === "human-approval") low.push("sender asked for human approval");
+  if (!(opts.policy.lowStakesTypes ?? DEFAULT_LOW_STAKES_TYPES).some((p) => typeMatches(p, type))) low.push(`${type} is not on the low-stakes list`);
+  checks.lowStakes = { ok: low.length === 0, reasons: low, categories };
+
+  if (low.length || verdict !== true) {
+    return { ...common, action: "ask-human", effectiveType: type, checks, reasons: [...reasons, ...low, ...(verdict !== true ? checks.consistent.reasons : [])] };
+  }
+  return { ...common, action: "act", effectiveType: type, checks, reasons };
+}
+
+/** May this receiver send an automated reply of `replyType` to this message? */
+export function canAutoReply(msg: ParsedMessage, decision: Decision, replyType: string): { ok: boolean; reason?: string } {
+  if (msg.disclosure.hops >= MAX_HOPS) return { ok: false, reason: `Mailpact-Hops reached ${MAX_HOPS}` };
+  if (!decision.intent) return { ok: false, reason: "only verified intents may get automated replies" };
+  // mailpact.reject (for example on a mismatch) and mailpact.ack are always understood.
+  if (replyType === "mailpact.reject" || replyType === "mailpact.ack") return { ok: true };
+  if (!decision.replyTypes.some((p) => typeMatches(p, replyType))) return { ok: false, reason: `${replyType} is not in the sender's reply_types` };
+  return { ok: true };
+}
+
+/**
+ * Should a generic auto-responder (vacation notice, "we got your message")
+ * stay silent? Yes for any automated or Mailpact mail (RFC 3834).
+ */
+export function suppressGenericAutoReply(msg: ParsedMessage): boolean {
+  const a = msg.disclosure.autoSubmitted;
+  return (a !== undefined && a !== "no") || msg.disclosure.isAgent || msg.disclosure.version !== undefined;
+}
+
+// ---------------------------------------------------------------------------
+// Sender log
+
+export interface SendLogEntry {
+  at: string;
+  messageId: string;
+  to: string[];
+  intentType?: string;
+  intentId?: string;
+  /** Why the agent sent it, in words the principal can read. */
+  reason: string;
+}
+
+export interface SendLog {
+  append(entry: SendLogEntry): void | Promise<void>;
+}
+
+/** Keeps entries in memory. Senders MUST keep a log available to their principal; persist it in production. */
+export class MemorySendLog implements SendLog {
+  readonly entries: SendLogEntry[] = [];
+  append(entry: SendLogEntry): void {
+    this.entries.push(entry);
+  }
+}
+
+/** Appends one JSON line per message to a file. */
+export class JsonlSendLog implements SendLog {
+  constructor(private readonly path: string) {}
+  async append(entry: SendLogEntry): Promise<void> {
+    const { appendFile } = await import("node:fs/promises");
+    await appendFile(this.path, JSON.stringify(entry) + "\n", "utf8");
+  }
+}

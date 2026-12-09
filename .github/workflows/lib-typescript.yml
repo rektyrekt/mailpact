@@ -1,0 +1,36 @@
+name: TypeScript library
+
+on:
+  push:
+    branches: [main]
+    paths: ["lib/typescript/**", "examples/**", ".github/workflows/lib-typescript.yml"]
+  pull_request:
+    paths: ["lib/typescript/**", "examples/**", ".github/workflows/lib-typescript.yml"]
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        node: [22, 24]
+    defaults:
+      run:
+        working-directory: lib/typescript
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ matrix.node }}
+          cache: npm
+          cache-dependency-path: lib/typescript/package-lock.json
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm test
+      - run: npm run build
+      - name: Signed examples are up to date
+        run: |
+          node scripts/make-signed-examples.mjs
+          git diff --exit-code -- ../../examples/signed

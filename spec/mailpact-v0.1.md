@@ -153,6 +153,8 @@ The JSON-LD part MUST carry the MIME header `Content-Purpose: Machine-readable`,
 
 **Replay protection.** Because `from`, `to` and `created` sit inside the signed intent, a stolen intent cannot be re-sent to someone else or later. A receiver MUST NOT act on an intent whose `from` differs from the message's From address, whose `to` does not include the receiving address, or whose `id` it has already processed.
 
+Receivers SHOULD refuse intents whose `created` time is more than 7 days in the past or more than 5 minutes in the future. That way a receiver only has to remember processed ids for 7 days.
+
 **Consistency rule.** The human body and the intent MUST describe the same request. A receiver that finds them in conflict MUST NOT act on the intent and SHOULD reply with `mailpact.reject` and reason `mismatch`. This stops a sender showing a person one thing while asking their agent for another.
 
 **Core intent catalog, v0.1**
@@ -216,6 +218,8 @@ A Mailpact receiver treats every incoming message as untrusted data, acts only o
 - The sending domain MUST pass DKIM, SPF and DMARC alignment. Mailpact adds nothing to those.
 - Mailpact-Structured senders MUST also sign the intent part as a detached JWS (RFC 7515), placed in a `Mailpact-Signature` header. The signature covers the exact bytes of the intent part once its transfer encoding is removed. Receivers MUST verify those bytes before parsing them as JSON, so nothing has to be re-formatted before checking.
 - The signing key is listed in the domain's `mailpact-keys.json`.
+- `mailpact-keys.json` is a JSON Web Key Set (RFC 7517): `{"mailpact": "0.1", "keys": [...]}`. Each key carries a `kid` that the JWS header names, and the file MUST NOT hold private keys. Senders SHOULD use EdDSA with Ed25519 keys; receivers MUST refuse `none` and shared-secret algorithms.
+- Senders SHOULD send the intent part with `Content-Transfer-Encoding: base64`, so relays that change line endings do not change the signed bytes.
 - This lets a receiver verify the intent when mailing-list footers or header rewriting break DKIM, as long as the intent part and the `Mailpact-Signature` header survive. A forward that drops either loses the signature, and the intent falls back to `info.share`.
 - The IETF structured-email trust draft names both DKIM and JWS as ways to sign structured data, so this approach fits the IETF work.
 
@@ -260,8 +264,8 @@ Mailpact-Version: 0.1
 Mailpact-Autonomy: autonomous
 Auto-Submitted: auto-generated
 
-Hi Sam, Dana would like a 30-minute intro call. Would Mon 15 Dec
-at 10:00 or Tue 16 Dec at 13:00 (New York time) work?
+Hi Sam, Dana would like a 30-minute intro call. Would Tue 15 Dec
+at 10:00 or Wed 16 Dec at 13:00 (New York time) work?
 
 -- Sent by an AI agent on behalf of Dana Ruiz (dana@acme.example).
    Reply STOP to stop messages from this agent.
@@ -293,7 +297,7 @@ Mailpact ships as a public GitHub repository holding the spec, a reference libra
 
 - `spec/`: this document in Markdown, under CC BY 4.0
 - `schemas/`: JSON Schemas for the intent object, policy file and keys file, plus the Mailpact JSON-LD context and vocabulary
-- `lib/`: reference library (Python first, then TypeScript) to build, sign, parse and verify Mailpact messages, under Apache 2.0
+- `lib/`: reference library (TypeScript first, in lib/typescript/; others such as Python later) to build, sign, parse and verify Mailpact messages, under Apache 2.0
 - `mcp-server/`: an MCP server exposing send, read and check-policy tools, so any MCP-capable agent can use Mailpact
 - `conformance/`: test messages and a validator for each conformance level
 
