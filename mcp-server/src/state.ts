@@ -1,0 +1,185 @@
+/**
+ * Everything the server must remember between runs, kept as small JSON files
+ * in one folder: the stop list, seen intent ids (replay protection), what was
+ * decided about each message read, approvals, and the send log.
+ *
+ * The send log is also the rate limiter: counting sends in the last 24 hours
+ * needs no other storage.
+ */
+import { appendFileSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { randomUUID } from "node:crypto";
+import { type ApprovalCategory, type RateLimiter, type ReplayStore, type SendLogEntry, type StopList, domainOf } from "mailpact";
+
+const DAY = 24 * 60 * 60 * 1000;
+
+export interface StoredDecision {
+  mailboxId: string;
+  messageId?: string;
+  from?: string;
+  action: string;
+  effectiveType: string;
+  intentId?: string;
+  intentType?: string;
+  replyTypes: string[];
+  mayAutoReply: boolean;
+  approvalId?: string;
+  at: string;
+}
+
+export interface PendingSend {
+  to: string[];
+  cc?: string[];
+  subject: string;
+  text: string;
+  intent?: {
+    type: string;
+    summary: string;
+    data?: Record<string, unknown>;
+    reply_types?: string[];
+    requires?: "none" | "human-approval";
+    expires?: string;
+  };
+  reason: string;
+  replyTo?: string;
+}
+
+export interface Approval {
+  id: string;
+  /** "send": the agent wants to send something. "incoming": the agent wants to act on a verified intent. */
+  kind: "send" | "incoming";
+  status: "pending" | "approved" | "denied" | "used";
+  createdAt: string;
+  decidedAt?: string;
+  decidedBy?: "elicitation" | "cli";
+  /** What a person is asked to approve, in plain words. */
+  summary: string;
+  categories: ApprovalCategory[];
+  reasons: string[];
+  send?: PendingSend;
+  incoming?: { mailboxId: string; from?: string; intentId?: string; intentType?: string; data?: unknown };
+}
+
+function readJson<T>(path: string, fallback: T): T {
+  try {
+    return JSON.parse(readFileSync(path, "utf8")) as T;
+  } catch {
+    return fallback;
+  }
+}
+
+function writeJson(path: string, value: unknown): void {
+  const tmp = `${path}.${process.pid}.tmp`;
+  writeFileSync(tmp, JSON.stringify(value, null, 2) + "\n", { mode: 0o600 });
+  renameSync(tmp, path);
+}
+
+export class StateStore implements StopList, ReplayStore, RateLimiter {
+  private readonly paths;
+  constructor(
+    readonly dir: string,
+    private readonly now: () => number = Date.now,
+  ) {
+    mkdirSync(dir, { recursive: true, mode: 0o700 });
+    this.paths = {
+      stop: join(dir, "stop-list.json"),
+      replay: join(dir, "seen-intents.json"),
+      decisions: join(dir, "decisions.json"),
+      approvals: join(dir, "approvals.json"),
+      log: join(dir, "send-log.jsonl"),
+    };
+  }
+
+  // ---- stop list -----------------------------------------------------------
+  stopped(): string[] {
+    return readJson<string[]>(this.paths.stop, []);
+  }
+  has(address: string): boolean {
+    return this.stopped().includes(address.toLowerCase());
+  }
+  add(address: string): void {
+    const list = new Set(this.stopped());
+    list.add(address.toLowerCase());
+    writeJson(this.paths.stop, [...list].sort());
+  }
+  /** Only a person (CLI) removes addresses; there is no tool for it. */
+  remove(address: string): boolean {
+    const list = this.stopped();
+    const next = list.filter((a) => a !== address.toLowerCase());
+    writeJson(this.paths.stop, next);
+    return next.length !== list.length;
+  }
+
+  // ---- replay protection --------------------------------------------------
+  checkAndRecord(id: string, expiresAt: number): boolean {
+    const t = this.now();
+    const seen = Object.fromEntries(Object.entries(readJson<Record<string, number>>(this.paths.replay, {})).filter(([, exp]) => exp >= t));
+    if (id in seen) return false;
+    seen[id] = expiresAt;
+    writeJson(this.paths.replay, seen);
+    return true;
+  }
+
+  // ---- decisions about messages read --------------------------------------
+  decision(mailboxId: string): StoredDecision | undefined {
+    return readJson<Record<string, StoredDecision>>(this.paths.decisions, {})[mailboxId];
+  }
+  saveDecision(d: StoredDecision): void {
+    const all = readJson<Record<string, StoredDecision>>(this.paths.decisions, {});
+    all[d.mailboxId] = d;
+    writeJson(this.paths.decisions, all);
+  }
+
+  // ---- approvals ----------------------------------------------------------
+  approvals(): Approval[] {
+    return readJson<Approval[]>(this.paths.approvals, []);
+  }
+  approval(id: string): Approval | undefined {
+    return this.approvals().find((a) => a.id === id);
+  }
+  createApproval(a: Omit<Approval, "id" | "status" | "createdAt">): Approval {
+    const full: Approval = { ...a, id: `ap-${randomUUID().slice(0, 8)}`, status: "pending", createdAt: new Date(this.now()).toISOString() };
+    writeJson(this.paths.approvals, [...this.approvals(), full]);
+    return full;
+  }
+  updateApproval(id: string, patch: Partial<Approval>): Approval {
+    const all = this.approvals();
+    const i = all.findIndex((a) => a.id === id);
+    if (i === -1) throw new Error(`No approval ${id}`);
+    all[i] = { ...all[i]!, ...patch };
+    writeJson(this.paths.approvals, all);
+    return all[i]!;
+  }
+
+  // ---- send log and rate limits --------------------------------------------
+  log(): SendLogEntry[] {
+    let text = "";
+    try {
+      text = readFileSync(this.paths.log, "utf8");
+    } catch {
+      return [];
+    }
+    return text
+      .split("\n")
+      .filter(Boolean)
+      .map((l) => JSON.parse(l) as SendLogEntry);
+  }
+  append(entry: SendLogEntry): void {
+    appendFileSync(this.paths.log, JSON.stringify(entry) + "\n", { mode: 0o600 });
+  }
+  private recent(): SendLogEntry[] {
+    const cutoff = this.now() - DAY;
+    return this.log().filter((e) => Date.parse(e.at) > cutoff);
+  }
+  /** Messages sent in the last 24 hours, to anyone. */
+  sentToday(): number {
+    return this.recent().length;
+  }
+  /** RateLimiter: messages to a domain in the last 24 hours. The sender is always this agent. */
+  count(_sender: string, recipientDomain: string): number {
+    const d = recipientDomain.toLowerCase();
+    return this.recent().filter((e) => e.to.some((t) => domainOf(t).toLowerCase() === d)).length;
+  }
+  /** Counting comes from the send log, so recording is a no-op. */
+  record(): void {}
+}

@@ -1,0 +1,52 @@
+/**
+ * A Mailbox is whatever actually moves mail: an SMTP + IMAP account, a
+ * provider's HTTP API, or a folder of .eml files. The Mailpact tools never
+ * care which; they only build, sign, parse and verify messages.
+ */
+export interface MailboxSummary {
+  /** Stable id for fetchRaw / markSeen (an IMAP UID, a file name, a provider id). */
+  id: string;
+  from?: string;
+  subject?: string;
+  /** ISO 8601 when known. */
+  date?: string;
+  seen: boolean;
+  size?: number;
+}
+
+export interface Envelope {
+  /** SMTP MAIL FROM: normally the agent's own address. */
+  from: string;
+  /** SMTP RCPT TO: every To and Cc address. */
+  to: string[];
+}
+
+export interface SendResult {
+  accepted: string[];
+  rejected: string[];
+  /** Provider's own id, if it gives one. */
+  providerId?: string;
+}
+
+export interface SendHints {
+  /** Header names a DKIM signer must cover (Agent-of, Mailpact-*, ...). */
+  dkimHeaders?: string[];
+}
+
+export interface ListOptions {
+  limit: number;
+  unseenOnly: boolean;
+}
+
+export interface Mailbox {
+  /** Short label shown to the agent, e.g. "smtp-imap". */
+  readonly kind: string;
+  /** Send a complete RFC 5322 message exactly as given (CRLF line endings). */
+  send(raw: string, envelope: Envelope, hints?: SendHints): Promise<SendResult>;
+  /** Newest first. */
+  list(opts: ListOptions): Promise<MailboxSummary[]>;
+  /** The exact message bytes, as received (signatures cover exact bytes). */
+  fetchRaw(id: string): Promise<Uint8Array>;
+  markSeen(id: string): Promise<void>;
+  close?(): Promise<void>;
+}

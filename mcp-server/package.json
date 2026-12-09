@@ -1,0 +1,56 @@
+{
+  "name": "mailpact-mcp",
+  "version": "0.1.0",
+  "description": "MCP server for Mailpact: lets any MCP-capable AI agent send, read and verify email that people and agents can both trust.",
+  "license": "Apache-2.0",
+  "type": "module",
+  "bin": {
+    "mailpact-mcp": "./dist/cli.js"
+  },
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    }
+  },
+  "files": [
+    "dist",
+    "README.md",
+    "LICENSE"
+  ],
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test": "vitest run"
+  },
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/rektyrekt/mailpact.git",
+    "directory": "mcp-server"
+  },
+  "keywords": [
+    "mcp",
+    "email",
+    "ai-agents",
+    "mailpact",
+    "model-context-protocol"
+  ],
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "^1.32.2",
+    "imapflow": "^2.12.2",
+    "jose": "^6.3.1",
+    "mailpact": "file:../lib/typescript",
+    "nodemailer": "^10.6.5",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@types/node": "^22.20.7",
+    "typescript": "^7.0.2",
+    "vitest": "^5.1.2"
+  }
+}

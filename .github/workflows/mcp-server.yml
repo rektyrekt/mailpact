@@ -1,0 +1,39 @@
+name: MCP server
+
+on:
+  push:
+    branches: [main]
+    paths: ["mcp-server/**", "lib/typescript/**", ".github/workflows/mcp-server.yml"]
+  pull_request:
+    paths: ["mcp-server/**", "lib/typescript/**", ".github/workflows/mcp-server.yml"]
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        node: [22, 24]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ matrix.node }}
+          cache: npm
+          cache-dependency-path: |
+            lib/typescript/package-lock.json
+            mcp-server/package-lock.json
+      - name: Build the reference library
+        working-directory: lib/typescript
+        run: npm ci && npm run build
+      - name: Install
+        working-directory: mcp-server
+        run: npm ci
+      - working-directory: mcp-server
+        run: npm run typecheck
+      - working-directory: mcp-server
+        run: npm test
+      - working-directory: mcp-server
+        run: npm run build
