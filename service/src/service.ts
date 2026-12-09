@@ -19,6 +19,7 @@ import type { DnsResolver, ServiceConfig } from "./config.js";
 import { type Account, type Domain, type Inbox, Store } from "./db.js";
 import { type DnsRecordToAdd, type RecordCheck, checkRecords, generateDkimKey, keysUrl, recordsFor, serviceResolver } from "./dns.js";
 import { type OutboundTransport, makeTransport } from "./transport.js";
+import { createHash, createHmac, randomBytes } from "node:crypto";
 import { ApiError, isEmail, newCode, newId, newSecret, nextReset, sameSecret, sha256, utcDay, validDomain, validLocalPart } from "./util.js";
 
 /** A public JSON Web Key (RFC 7517), only the fields we use. */
@@ -127,6 +128,7 @@ export class MailService {
         owner_email: `abuse@${name}`,
         owner_name: `${this.cfg.serviceName} operators`,
         status: "active",
+        origin: "person",
         created_at: this.now(),
         api_key_hash: sha256(newSecret("mps_acct")),
         verify_code_hash: null,
@@ -170,6 +172,7 @@ export class MailService {
       owner_email: ownerEmail,
       owner_name: typeof input.owner_name === "string" ? input.owner_name.slice(0, 100) : null,
       status: "pending",
+      origin: "person",
       created_at: this.now(),
     };
     this.store.insertAccount({ ...account, api_key_hash: sha256(apiKey), verify_code_hash: sha256(code), signup_ip: ip });
@@ -179,6 +182,128 @@ export class MailService {
       `Hello,\n\nSomeone (hopefully you) created a ${this.cfg.serviceName} account for AI agents and named this address as the responsible person.\n\nYour confirmation code is: ${code}\n\nIf this was not you, ignore this email, or reply to abuse@${this.cfg.serviceDomain}.\n`,
     );
     return { account, apiKey };
+  }
+
+  // ---------------------------------------------------------------------------
+  // Agent self-signup
+  //
+  // An agent can sign itself up with no person at the keyboard. It must name the
+  // person responsible for it (Mailpact's Agent-of rule) and solve a small
+  // proof-of-work puzzle (costly for spammers making thousands, trivial for one
+  // agent). It gets an inbox at once, but until that person clicks the link we
+  // email them, the inbox can only write to that person, a few times a day, and
+  // it is not listed in the public policy. Unconfirmed inboxes stop after
+  // agentClaimHours. The person can also say "this wasn't me" and block all
+  // future agent signups that name them.
+
+  private powKey(): Buffer {
+    return Buffer.from(this.store.setting("pow-key", () => randomBytes(32).toString("base64")), "base64");
+  }
+
+  powChallenge(): { challenge: string; difficulty: number; expires_at: string; algorithm: string; how: string } {
+    const bits = this.cfg.limits.agentSignupPowBits;
+    const exp = this.now() + 10 * 60 * 1000;
+    const payload = `v1.${exp}.${bits}.${randomBytes(12).toString("base64url")}`;
+    const mac = createHmac("sha256", this.powKey()).update(payload).digest("base64url");
+    return {
+      challenge: `${payload}.${mac}`,
+      difficulty: bits,
+      expires_at: new Date(exp).toISOString(),
+      algorithm: "sha256",
+      how: `Find a nonce (any string of up to 64 letters/digits) so that SHA-256 of "<challenge>:<nonce>" starts with ${bits} zero bits. Send challenge and nonce with POST /v0/agent-signup within 10 minutes. Each challenge works once.`,
+    };
+  }
+
+  private checkPow(challenge: unknown, nonce: unknown): void {
+    const bad = (msg: string) => new ApiError(400, "bad_proof_of_work", msg);
+    if (typeof challenge !== "string" || typeof nonce !== "string" || !/^[A-Za-z0-9]{1,64}$/.test(nonce)) throw bad("Send challenge (from GET /v0/agent-signup/challenge) and nonce");
+    const i = challenge.lastIndexOf(".");
+    const payload = challenge.slice(0, i);
+    const mac = createHmac("sha256", this.powKey()).update(payload).digest("base64url");
+    if (i < 0 || !sameSecret(mac, challenge.slice(i + 1))) throw bad("That challenge was not issued by this service");
+    const [v, exp, bits] = payload.split(".");
+    if (v !== "v1" || Number(exp) < this.now()) throw bad("That challenge has expired; get a new one");
+    if (this.store.usage(`pow:${challenge.slice(i + 1)}`, "used") > 0) throw bad("That challenge was already used; get a new one");
+    if (leadingZeroBits(sha256Bytes(`${challenge}:${nonce}`)) < Number(bits)) throw bad("The nonce does not solve the challenge");
+    this.store.addUsage(`pow:${challenge.slice(i + 1)}`, "used");
+  }
+
+  async agentSignup(
+    input: { owner_email?: unknown; local_part?: unknown; display_name?: unknown; accepts?: unknown; signing_keys?: unknown; challenge?: unknown; nonce?: unknown },
+    ip: string,
+  ): Promise<{ account: Account; inbox: Inbox; token: string; claimExpires: string }> {
+    if (!isEmail(input.owner_email)) throw new ApiError(400, "invalid_email", "owner_email must be the email address of the person responsible for this agent");
+    const owner = input.owner_email.toLowerCase();
+    if (owner.endsWith(`@${this.cfg.serviceDomain}`) || this.store.domain(owner.split("@")[1]!))
+      throw new ApiError(400, "invalid_email", "owner_email must be a person's address outside this service");
+    if (this.store.optedOut(owner)) throw new ApiError(403, "owner_opted_out", "This person has asked not to be named by agents signing up here");
+    this.checkPow(input.challenge, input.nonce);
+    const day = utcDay(this.now());
+    if (this.store.usage(`signup-ip:${ip}`, day) >= this.cfg.limits.signupsPerIpPerDay)
+      throw new ApiError(429, "signup_limit", "Too many new accounts from this network today. Try again tomorrow.", { resets_at: nextReset(this.now()) });
+    if (this.store.usage(`agent-signup-owner:${owner}`, day) >= this.cfg.limits.agentSignupsPerOwnerPerDay)
+      throw new ApiError(429, "owner_limit", "Too many agents named this person today. Try again tomorrow.", { resets_at: nextReset(this.now()) });
+    if (input.local_part !== undefined && typeof input.local_part !== "string") throw new ApiError(400, "invalid_local_part", "local_part must be a string");
+
+    const claim = randomBytes(24).toString("base64url");
+    const account: Account = { id: newId("acct"), owner_email: owner, owner_name: null, status: "pending", origin: "agent", created_at: this.now() };
+    // The agent never gets the account key: only the person does, when they confirm.
+    this.store.insertAccount({ ...account, api_key_hash: sha256(newSecret("mps_acct")), verify_code_hash: null, signup_ip: ip, claim_token_hash: sha256(claim) });
+    let created: { inbox: Inbox; token: string };
+    try {
+      created = this.createInbox(account, { local_part: input.local_part, display_name: input.display_name, accepts: input.accepts });
+      if (input.signing_keys !== undefined) this.setSigningKeys(account, created.inbox.id, input.signing_keys);
+    } catch (e) {
+      // Undo completely, so a mistake (say, a bad key) does not use up the name.
+      for (const i of this.store.inboxesOf(account.id)) this.store.deleteSigningKeys(i.id);
+      this.store.db.prepare("DELETE FROM inboxes WHERE account_id = ?").run(account.id);
+      this.store.db.prepare("DELETE FROM accounts WHERE id = ?").run(account.id);
+      throw e;
+    }
+    this.store.addUsage(`signup-ip:${ip}`, day);
+    this.store.addUsage(`agent-signup-owner:${owner}`, day);
+    const claimExpires = new Date(this.now() + this.cfg.limits.agentClaimHours * 3600_000).toISOString();
+    const link = `${this.cfg.publicBaseUrl}/claim/${claim}`;
+    await this.sendSystemMail(
+      owner,
+      `An AI agent named you as its responsible person: ${created.inbox.address}`,
+      `Hello,\n\nAn AI agent just signed itself up for ${this.cfg.serviceName} and took the address ${created.inbox.address}. It named you as the person responsible for it.\n\nIf this is your agent, confirm it here (the page has a button; opening it changes nothing):\n${link}\n\nUntil you confirm, the agent can only email you, at most ${this.cfg.limits.agentPendingSendsPerDay} times a day. If nobody confirms by ${claimExpires}, the address stops working.\n\nIf this is not your agent, open the same link and choose "This wasn't me". You can also block all future agents from naming you.\n`,
+    );
+    return { account, inbox: created.inbox, token: created.token, claimExpires };
+  }
+
+  /** What the claim page shows. */
+  claimInfo(claim: string): { account: Account; inboxes: Inbox[]; expired: boolean } {
+    const account = this.store.accountByClaimHash(sha256(claim));
+    if (!account || account.status !== "pending") throw new ApiError(404, "not_found", "This link is not valid any more. It may already have been used.");
+    return { account, inboxes: this.store.inboxesOf(account.id), expired: this.claimExpired(account) };
+  }
+
+  /** The person confirms: full limits, and they get the account API key (shown once). */
+  claimConfirm(claim: string): { account: Account; apiKey: string; inboxes: Inbox[] } {
+    const { account, inboxes } = this.claimInfo(claim);
+    const apiKey = newSecret("mps_acct");
+    this.store.claimAccount(account.id, sha256(apiKey));
+    return { account: { ...account, status: "active" }, apiKey, inboxes };
+  }
+
+  /** "This wasn't me": the inbox is deleted, and optionally no agent may name this person again. */
+  claimReject(claim: string, blockFuture: boolean): void {
+    const { account, inboxes } = this.claimInfo(claim);
+    for (const i of inboxes) {
+      this.store.setInboxStatus(i.id, "deleted", "the named owner said it was not their agent");
+      this.store.deleteSigningKeys(i.id);
+    }
+    this.store.rejectAccount(account.id);
+    if (blockFuture) this.store.optOut(account.owner_email, this.now());
+  }
+
+  awaitingOwner(account: Account): boolean {
+    return account.origin === "agent" && account.status === "pending";
+  }
+
+  claimExpired(account: Account): boolean {
+    return this.awaitingOwner(account) && this.now() - account.created_at > this.cfg.limits.agentClaimHours * 3600_000;
   }
 
   verifyAccount(account: Account, code: unknown): Account {
@@ -357,6 +482,7 @@ export class MailService {
   // Limits
 
   private sendLimit(inbox: Inbox, account: Account): number {
+    if (this.awaitingOwner(account)) return this.cfg.limits.agentPendingSendsPerDay;
     return account.status === "active" ? this.cfg.limits.sendsPerInboxPerDay : this.cfg.limits.sendsPerInboxPerDayUnverified;
   }
 
@@ -391,6 +517,10 @@ export class MailService {
     const rcpts = [...new Set((envelope.to as string[]).map((a) => a.toLowerCase()))];
     if (rcpts.length > this.cfg.limits.maxRecipientsPerMessage)
       throw new ApiError(400, "too_many_recipients", `At most ${this.cfg.limits.maxRecipientsPerMessage} recipients per message`);
+
+    if (this.claimExpired(account)) throw new ApiError(403, "claim_expired", `Nobody confirmed this agent within ${this.cfg.limits.agentClaimHours} hours, so its inbox stopped. ${account.owner_email} can still open the link in their email to confirm it.`);
+    if (this.awaitingOwner(account) && rcpts.some((r) => r !== account.owner_email))
+      throw new ApiError(403, "awaiting_owner", `Until ${account.owner_email} confirms this agent (we emailed them a link), it can only send mail to them.`, { owner_email: account.owner_email });
 
     const msg = parseMessage(raw);
     if (!msg.from || !sameAddress(msg.from.address, inbox.address)) throw new ApiError(403, "wrong_sender", `The From header must be ${inbox.address}`);
@@ -528,6 +658,8 @@ export class MailService {
   checkRecipient(rcpt: string, mailFrom: string): { code: number; message: string } | null {
     const inbox = this.store.inboxByAddress(rcpt);
     if (!inbox) return { code: 550, message: "No such mailbox here" };
+    const owner = this.store.account(inbox.account_id);
+    if (!owner || owner.status === "suspended" || this.claimExpired(owner)) return { code: 550, message: "This mailbox is not active" };
     const day = utcDay(this.now());
     if (this.store.usage(`recv:${inbox.id}`, day) >= this.cfg.limits.receivesPerInboxPerDay) return { code: 452, message: "This mailbox has received too much mail today; try tomorrow" };
     if (mailFrom && this.store.usage(`recv:${inbox.id}:${mailFrom.toLowerCase()}`, day) >= this.cfg.limits.receivesPerSenderPerDay)
@@ -612,7 +744,7 @@ export class MailService {
     const d = this.store.domain(domainName);
     if (!d || (d.status !== "verified" && d.account_id !== null)) return undefined;
     const addresses: Record<string, string[]> = {};
-    for (const i of this.store.inboxesOnDomain(d.name)) if (i.accepts.length) addresses[i.address] = i.accepts;
+    for (const i of this.store.listedInboxesOnDomain(d.name)) if (i.accepts.length) addresses[i.address] = i.accepts;
     return {
       mailpact: "0.1",
       accepts_agent_mail: true,
@@ -666,6 +798,31 @@ export class MailService {
   }
   activateAccount(id: string): void {
     this.store.setAccountStatus(id, "active");
+  }
+}
+
+function sha256Bytes(s: string): Buffer {
+  return createHash("sha256").update(s).digest();
+}
+
+/** Number of leading zero bits in a hash. */
+export function leadingZeroBits(b: Uint8Array): number {
+  let n = 0;
+  for (const byte of b) {
+    if (byte === 0) {
+      n += 8;
+      continue;
+    }
+    return n + Math.clz32(byte) - 24;
+  }
+  return n;
+}
+
+/** Solve a proof-of-work challenge (what a client does). */
+export function solvePow(challenge: string, bits: number): string {
+  for (let i = 0; ; i++) {
+    const nonce = i.toString(36);
+    if (leadingZeroBits(sha256Bytes(`${challenge}:${nonce}`)) >= bits) return nonce;
   }
 }
 

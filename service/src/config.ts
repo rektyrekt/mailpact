@@ -26,6 +26,14 @@ export interface Limits {
   rejectsBeforePause: number;
   /** Abuse reports (from different reporters) per inbox before the inbox is paused. */
   reportsBeforePause: number;
+  /** Agent self-signups that may name the same owner email per UTC day. */
+  agentSignupsPerOwnerPerDay: number;
+  /** Sends per day for a self-signed-up agent whose owner has not confirmed yet (only to the owner). */
+  agentPendingSendsPerDay: number;
+  /** Hours the owner has to confirm a self-signed-up agent before its inbox stops working. */
+  agentClaimHours: number;
+  /** Proof-of-work difficulty for agent self-signup, in leading zero bits of SHA-256 (20 = about a million tries, about a second). */
+  agentSignupPowBits: number;
 }
 
 export const DEFAULT_LIMITS: Limits = {
@@ -40,6 +48,10 @@ export const DEFAULT_LIMITS: Limits = {
   receivesPerSenderPerDay: 50,
   rejectsBeforePause: 20,
   reportsBeforePause: 3,
+  agentSignupsPerOwnerPerDay: 3,
+  agentPendingSendsPerDay: 5,
+  agentClaimHours: 72,
+  agentSignupPowBits: 20,
 };
 
 /** Where mail for addresses this service does not host goes. */

@@ -16,6 +16,8 @@ export interface Account {
   owner_email: string;
   owner_name: string | null;
   status: AccountStatus;
+  /** "person" = a person signed up; "agent" = an agent signed itself up and named this owner. */
+  origin: "person" | "agent";
   created_at: number;
 }
 
@@ -70,7 +72,17 @@ CREATE TABLE IF NOT EXISTS accounts (
   status TEXT NOT NULL,
   verify_code_hash TEXT,
   signup_ip TEXT,
+  origin TEXT NOT NULL DEFAULT 'person',
+  claim_token_hash TEXT,
   created_at INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS owner_optouts (
+  email TEXT PRIMARY KEY,
+  created_at INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS settings (
+  key TEXT PRIMARY KEY,
+  value TEXT NOT NULL
 );
 CREATE TABLE IF NOT EXISTS domains (
   name TEXT PRIMARY KEY,
@@ -169,6 +181,7 @@ function toAccount(r: Row | undefined): Account | undefined {
     owner_email: r.owner_email as string,
     owner_name: (r.owner_name as string | null) ?? null,
     status: r.status as AccountStatus,
+    origin: (r.origin as "person" | "agent" | undefined) ?? "person",
     created_at: Number(r.created_at),
   };
 }
@@ -212,16 +225,43 @@ export class Store {
     this.db = new DatabaseSync(path);
     this.db.exec("PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON;");
     this.db.exec(SCHEMA);
+    // Databases made before agent self-signup existed.
+    const cols = (this.db.prepare("PRAGMA table_info(accounts)").all() as Row[]).map((r) => r.name);
+    if (!cols.includes("origin")) this.db.exec("ALTER TABLE accounts ADD COLUMN origin TEXT NOT NULL DEFAULT 'person'");
+    if (!cols.includes("claim_token_hash")) this.db.exec("ALTER TABLE accounts ADD COLUMN claim_token_hash TEXT");
   }
   close(): void {
     this.db.close();
   }
 
   // Accounts -----------------------------------------------------------------
-  insertAccount(a: Account & { api_key_hash: string; verify_code_hash: string | null; signup_ip: string | null }): void {
+  insertAccount(a: Account & { api_key_hash: string; verify_code_hash: string | null; signup_ip: string | null; claim_token_hash?: string | null }): void {
     this.db
-      .prepare("INSERT INTO accounts (id, owner_email, owner_name, api_key_hash, status, verify_code_hash, signup_ip, created_at) VALUES (?,?,?,?,?,?,?,?)")
-      .run(a.id, a.owner_email, a.owner_name, a.api_key_hash, a.status, a.verify_code_hash, a.signup_ip, a.created_at);
+      .prepare("INSERT INTO accounts (id, owner_email, owner_name, api_key_hash, status, verify_code_hash, signup_ip, origin, claim_token_hash, created_at) VALUES (?,?,?,?,?,?,?,?,?,?)")
+      .run(a.id, a.owner_email, a.owner_name, a.api_key_hash, a.status, a.verify_code_hash, a.signup_ip, a.origin, a.claim_token_hash ?? null, a.created_at);
+  }
+  accountByClaimHash(hash: string): Account | undefined {
+    return toAccount(this.db.prepare("SELECT * FROM accounts WHERE claim_token_hash = ?").get(hash) as Row | undefined);
+  }
+  /** The owner confirmed: active, a new API key, and the claim link stops working. */
+  claimAccount(id: string, apiKeyHash: string): void {
+    this.db.prepare("UPDATE accounts SET status = 'active', api_key_hash = ?, claim_token_hash = NULL, verify_code_hash = NULL WHERE id = ?").run(apiKeyHash, id);
+  }
+  rejectAccount(id: string): void {
+    this.db.prepare("UPDATE accounts SET status = 'suspended', claim_token_hash = NULL WHERE id = ?").run(id);
+  }
+  optOut(email: string, at: number): void {
+    this.db.prepare("INSERT OR IGNORE INTO owner_optouts (email, created_at) VALUES (?,?)").run(email.toLowerCase(), at);
+  }
+  optedOut(email: string): boolean {
+    return this.db.prepare("SELECT 1 FROM owner_optouts WHERE email = ?").get(email.toLowerCase()) !== undefined;
+  }
+  setting(key: string, make: () => string): string {
+    const r = this.db.prepare("SELECT value FROM settings WHERE key = ?").get(key) as Row | undefined;
+    if (r) return r.value as string;
+    const v = make();
+    this.db.prepare("INSERT INTO settings (key, value) VALUES (?,?)").run(key, v);
+    return v;
   }
   accountByKeyHash(hash: string): Account | undefined {
     return toAccount(this.db.prepare("SELECT * FROM accounts WHERE api_key_hash = ?").get(hash) as Row | undefined);
@@ -281,6 +321,14 @@ export class Store {
   inboxesOnDomain(domain: string): Inbox[] {
     return (this.db.prepare("SELECT * FROM inboxes WHERE domain = ? AND status = 'active' ORDER BY address").all(domain) as Row[]).map((r) => toInbox(r)!);
   }
+  /** Active inboxes whose owner has confirmed (what the public policy lists). */
+  listedInboxesOnDomain(domain: string): Inbox[] {
+    return (
+      this.db
+        .prepare("SELECT i.* FROM inboxes i JOIN accounts a ON a.id = i.account_id WHERE i.domain = ? AND i.status = 'active' AND NOT (a.origin = 'agent' AND a.status != 'active') ORDER BY i.address")
+        .all(domain) as Row[]
+    ).map((r) => toInbox(r)!);
+  }
   setInboxStatus(id: string, status: InboxStatus, reason: string | null): void {
     this.db.prepare("UPDATE inboxes SET status = ?, pause_reason = ? WHERE id = ?").run(status, reason, id);
   }
@@ -300,7 +348,10 @@ export class Store {
   }
   signingKeysOnDomain(domain: string): object[] {
     const rows = this.db
-      .prepare("SELECT k.jwk FROM signing_keys k JOIN inboxes i ON i.id = k.inbox_id WHERE k.domain = ? AND i.status = 'active' ORDER BY k.kid")
+      .prepare(
+        `SELECT k.jwk FROM signing_keys k JOIN inboxes i ON i.id = k.inbox_id JOIN accounts a ON a.id = i.account_id
+         WHERE k.domain = ? AND i.status = 'active' AND NOT (a.origin = 'agent' AND a.status != 'active') ORDER BY k.kid`,
+      )
       .all(domain) as Row[];
     return rows.map((r) => JSON.parse(r.jwk as string) as object);
   }

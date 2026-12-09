@@ -2,6 +2,7 @@
 /**
  * mailpact-mcp            start the MCP server on stdio (what MCP clients run)
  * mailpact-mcp init       make a signing key and a starter config for any address
+ * mailpact-mcp signup     let the agent sign itself up for a hosted Mailpact email service
  * mailpact-mcp domain     show the DNS records and files to publish, and check DNS
  * mailpact-mcp pending    list things waiting for your approval
  * mailpact-mcp approve ID / deny ID
@@ -17,6 +18,7 @@ import { exportJWK, generateKeyPair } from "jose";
 import { isAddrSpec } from "mailpact";
 import { createMailbox, loadConfig, type MailpactConfig } from "./config.js";
 import { createMailpactServer } from "./server.js";
+import { signUpWithService } from "./service-signup.js";
 import { checkDomain, domainSetup } from "./setup.js";
 import { StateStore } from "./state.js";
 
@@ -69,6 +71,42 @@ async function init(): Promise<void> {
   out("Next: fill in your mail provider's SMTP/IMAP hosts, then run `mailpact-mcp domain` to see the DNS records to add.");
 }
 
+async function signup(): Promise<void> {
+  const service = arg("service");
+  const owner = arg("for");
+  const name = arg("name");
+  if (!service || !owner || !isAddrSpec(owner) || !name) {
+    out("Usage: mailpact-mcp signup --service https://api.mail.example --name scheduler --for you@example.com [--display-name \"Scheduler\"] [--config path]");
+    process.exitCode = 1;
+    return;
+  }
+  const path = configPath();
+  if (existsSync(path)) {
+    out(`${path} already exists; not overwriting it.`);
+    process.exitCode = 1;
+    return;
+  }
+  out("Solving the service's sign-up puzzle (a few seconds)...");
+  const r = await signUpWithService({ serviceUrl: service, ownerEmail: owner, localPart: name, ...(arg("display-name") ? { displayName: arg("display-name")! } : {}) });
+  const dir = dirname(path);
+  mkdirSync(join(dir, "keys"), { recursive: true, mode: 0o700 });
+  writeFileSync(join(dir, "keys", "mailpact-signing-key.json"), JSON.stringify(r.privateJwk, null, 2) + "\n", { mode: 0o600 });
+  writeFileSync(join(dir, "keys", "mailbox-token"), r.token + "\n", { mode: 0o600 });
+  const config: MailpactConfig = {
+    address: r.address,
+    ...(arg("display-name") ? { name: arg("display-name")! } : {}),
+    principals: [r.ownerEmail],
+    autonomy: "autonomous",
+    signingKey: { file: "keys/mailpact-signing-key.json" },
+    mailbox: { type: "http-api", baseUrl: r.baseUrl, token: { file: "keys/mailbox-token" } },
+    receiving: { authservId: r.authservId },
+  };
+  writeFileSync(path, JSON.stringify(config, null, 2) + "\n");
+  out(`Signed up: ${r.address}`);
+  out(`Wrote ${path}, the inbox token and a signing key under ${join(dir, "keys")} (keep them secret).`);
+  out(`${r.ownerEmail} has been emailed a link. Until they confirm (by ${r.claimExpiresAt}), this agent can only email them, a few times a day.`);
+}
+
 async function domain(): Promise<void> {
   const config = loadConfig(configPath());
   const setup = domainSetup(config);
@@ -97,6 +135,8 @@ async function main(): Promise<void> {
     }
     case "init":
       return init();
+    case "signup":
+      return signup();
     case "domain":
       return domain();
     case "pending": {
@@ -138,7 +178,7 @@ async function main(): Promise<void> {
       for (const e of stateStore().log()) out(`${e.at}  to ${e.to.join(", ")}  ${e.intentType ?? "(no intent)"}  ${e.reason}`);
       return;
     default:
-      out("Commands: serve (default), init, domain, pending, approve ID, deny ID, unstop ADDRESS, log");
+      out("Commands: serve (default), init, signup, domain, pending, approve ID, deny ID, unstop ADDRESS, log");
       process.exitCode = 1;
   }
 }

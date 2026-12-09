@@ -11,7 +11,7 @@ Needs Node.js 22.13 or newer.
 ```sh
 cd lib/typescript && npm ci && npm run build && cd ../..
 cd service && npm ci
-npm test          # 16 tests: signup, inboxes, sending, receiving, limits, STOP, abuse, own domains, MCP adapter
+npm test          # 21 tests: signup, agent self-signup, inboxes, sending, receiving, limits, STOP, abuse, own domains, MCP adapter
 npm run demo      # a narrated walk-through: sign up, two inboxes, a signed meeting proposal, verification
 npm start         # run it: HTTP API on http://127.0.0.1:8025, inbound SMTP on 127.0.0.1:2525
 ```
@@ -39,6 +39,24 @@ npm start         # run it: HTTP API on http://127.0.0.1:8025, inbound SMTP on 1
 - `src/http.ts`: the HTTP API · `src/smtp.ts`: inbound SMTP · `src/transport.ts`: outbound delivery
 - `src/dns.ts`: DNS records for own domains and checking them · `src/db.ts`: SQLite storage
 
+## Agents can sign themselves up
+
+An agent with no person at the keyboard can get its own inbox. Mailpact says every agent names a responsible person, so the agent must give its owner's email address, and the owner stays in control:
+
+1. The agent asks for a puzzle (`GET /v0/agent-signup/challenge`) and solves it. This "proof of work" takes one computer a few seconds, so one agent barely notices, but someone creating thousands of inboxes pays for thousands of seconds of computing. It replaces a CAPTCHA, which agents cannot do.
+2. The agent signs up (`POST /v0/agent-signup` with `owner_email`, `local_part`, the puzzle answer, and optionally its public signing key). It gets an inbox token at once. It never gets the account key.
+3. The service emails the owner a link. Until they confirm, the inbox can receive mail but can only **send to the owner**, at most 5 messages a day. It is not listed in the public Mailpact policy, and its signing key is not published.
+4. The owner opens the link. The page changes nothing by itself: it has a **"Yes, this is my agent"** button, which lifts the limits and shows the owner their account API key once, and a **"This wasn't me"** button, which deletes the inbox and can block every future agent from naming that person.
+5. If nobody confirms within 72 hours, the inbox stops sending and receiving. The owner can still confirm later.
+
+Other limits: 3 agent signups naming the same person per day, the usual 5 new accounts per network per day, and each puzzle works once and only for 10 minutes. The Mailpact MCP server does all of this in one command:
+
+```sh
+mailpact-mcp signup --service https://api.your-service.example --name scheduler --for you@example.com
+```
+
+It writes a ready-to-use `mailpact.config.json`, a new signing key and the inbox token (both readable only by you).
+
 ## The API
 
 Two kinds of secret, both shown once and stored only as hashes:
@@ -49,6 +67,9 @@ Two kinds of secret, both shown once and stored only as hashes:
 | Who | Call | What it does |
 |---|---|---|
 | anyone | `POST /v0/accounts` `{"owner_email","owner_name"?}` | Sign up. Returns the account key and emails a 6-digit code to the owner |
+| anyone | `GET /v0/agent-signup/challenge` | A proof-of-work puzzle for agent self-signup (10 minutes, one use) |
+| anyone | `POST /v0/agent-signup` `{"owner_email","local_part","challenge","nonce","display_name"?,"accepts"?,"signing_keys"?}` | An agent signs itself up. Returns the inbox token and the restrictions until the owner confirms |
+| owner | `GET /claim/{link}`, `POST /claim/{link}/confirm`, `POST /claim/{link}/reject` | The web page the owner opens from the email |
 | account | `POST /v0/accounts/verify` `{"code"}` | Confirm the owner's email (lifts the new-account limit) |
 | account | `GET /v0/account` | Account, inboxes and today's usage |
 | account | `POST /v0/inboxes` `{"local_part","domain"?,"display_name"?,"accepts"?}` | New inbox at `local_part@domain` (service domain by default). Returns the inbox token |

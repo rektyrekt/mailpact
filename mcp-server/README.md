@@ -97,6 +97,16 @@ Any string can be `{"env": "NAME"}` or `{"file": "path"}` instead, so secrets st
 
 The DKIM signature must cover `Agent-of` and the `Mailpact-*` headers. Many providers sign a fixed header list; if yours doesn't cover them, set `mailbox.dkim` so the server signs.
 
+## Let the agent sign itself up for a hosted service
+
+If a hosted Mailpact email service (such as the prototype in [`service/`](../service/)) runs somewhere, the agent can get its own address with one command, naming you as the responsible person:
+
+```sh
+mailpact-mcp signup --service https://api.mail.example --name scheduler --for you@example.com
+```
+
+It solves the service's sign-up puzzle, makes a new signing key, sends only the public half to the service, and writes `mailpact.config.json` with the `http-api` mailbox. You get an email with a link: until you confirm, the agent can only email you. The same steps are available in code as `signUpWithService()`.
+
 ## The provider API contract (draft v0)
 
 `HttpApiMailbox` is the plug-in point for hosted mail services, including a future hosted Mailpact service. Any service that implements these four calls works:
