@@ -1,7 +1,7 @@
 From: Globex Scheduling Agent <scheduling@globex.example>
 To: Scheduling Agent <scheduler@acme.example>
 Subject: Re: Intro call next week?
-Date: Mon, 08 Dec 2026 14:05:30 +0000
+Date: Tue, 08 Dec 2026 14:05:30 +0000
 Message-ID: <c1@globex.example>
 In-Reply-To: <b1@acme.example>
 References: <b1@acme.example>
@@ -17,7 +17,7 @@ Content-Type: multipart/alternative; boundary="mp-c1"
 --mp-c1
 Content-Type: text/plain; charset=utf-8
 
-Mon 15 Dec at 15:00 UTC works. A calendar invite will follow.
+Tue 15 Dec at 15:00 UTC works. A calendar invite will follow.
 
 -- Sent by an AI agent on behalf of Lee Chen (lee@globex.example).
 
@@ -31,7 +31,7 @@ Content-Purpose: Machine-readable
   "mailpact": "0.1",
   "id": "urn:uuid:9b2e4c11-5a7f-4d0e-8f3a-6c1d2e9b4a50",
   "type": "schedule.accept",
-  "summary": "Accepting Mon 15 Dec, 15:00 UTC",
+  "summary": "Accepting Tue 15 Dec, 15:00 UTC",
   "from": "scheduling@globex.example",
   "to": [
     "scheduler@acme.example"

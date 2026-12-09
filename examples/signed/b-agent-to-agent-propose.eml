@@ -1,0 +1,42 @@
+From: Scheduling Agent <scheduler@acme.example>
+To: Globex Scheduling <scheduling@globex.example>
+Subject: Intro call next week?
+Date: Tue, 08 Dec 2026 14:02:00 +0000
+Message-ID: <b1@acme.example>
+Agent-of: Dana Ruiz <dana@acme.example>
+Mailpact-Version: 0.1
+Mailpact-Autonomy: autonomous
+Auto-Submitted: auto-generated
+Mailpact-Signature: eyJhbGciOiJFZERTQSIsImtpZCI6ImFjbWUtMjAyNiJ9..y03PxjL4JT
+ nTm93zaWqm9NrIFsCK15EWwYBBiymgmPK6U7TSKSimJSxaDM_qBTybzmlksCYv3bCDakyHgysyB
+ g
+MIME-Version: 1.0
+Content-Type: multipart/alternative; boundary="mp-alt-6cf52c5b9a4cb715"
+
+--mp-alt-6cf52c5b9a4cb715
+Content-Type: text/plain; charset=utf-8
+
+Hi, Dana Ruiz would like a 30-minute intro call. Would Tue 15 Dec
+at 15:00 UTC or Wed 16 Dec at 18:00 UTC work?
+
+-- Sent by an AI agent on behalf of Dana Ruiz (dana@acme.example).
+   Reply STOP to stop messages from this agent.
+
+--mp-alt-6cf52c5b9a4cb715
+Content-Type: application/ld+json; charset=utf-8
+Content-Purpose: Machine-readable
+Content-Transfer-Encoding: base64
+
+ewogICJAY29udGV4dCI6ICJodHRwczovL3czaWQub3JnL21haWxwYWN0L25zLzAuMSIsCiAgIkB0
+eXBlIjogIkludGVudCIsCiAgIm1haWxwYWN0IjogIjAuMSIsCiAgImlkIjogInVybjp1dWlkOjNm
+MWM5YTJlLTdiNGQtNGUxYS05YzU1LTBkMmY4ZTZhMWI3NyIsCiAgInR5cGUiOiAic2NoZWR1bGUu
+cHJvcG9zZSIsCiAgInN1bW1hcnkiOiAiMzAtbWludXRlIGludHJvIGNhbGwgbmV4dCB3ZWVrIiwK
+ICAiZnJvbSI6ICJzY2hlZHVsZXJAYWNtZS5leGFtcGxlIiwKICAidG8iOiBbCiAgICAic2NoZWR1
+bGluZ0BnbG9iZXguZXhhbXBsZSIKICBdLAogICJjcmVhdGVkIjogIjIwMjYtMTItMDhUMTQ6MDI6
+MDBaIiwKICAiZGF0YSI6IHsKICAgICJkdXJhdGlvbl9taW51dGVzIjogMzAsCiAgICAic2xvdHMi
+OiBbCiAgICAgICIyMDI2LTEyLTE1VDE1OjAwOjAwWiIsCiAgICAgICIyMDI2LTEyLTE2VDE4OjAw
+OjAwWiIKICAgIF0KICB9LAogICJpbl9yZXBseV90byI6IG51bGwsCiAgInJlcGx5X3R5cGVzIjog
+WwogICAgInNjaGVkdWxlLmFjY2VwdCIsCiAgICAic2NoZWR1bGUuZGVjbGluZSIsCiAgICAic2No
+ZWR1bGUuY291bnRlciIKICBdLAogICJyZXF1aXJlcyI6ICJub25lIiwKICAiZXhwaXJlcyI6ICIy
+MDI2LTEyLTE0VDAwOjAwOjAwWiIKfQo=
+--mp-alt-6cf52c5b9a4cb715--

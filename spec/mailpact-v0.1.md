@@ -260,8 +260,8 @@ Mailpact-Version: 0.1
 Mailpact-Autonomy: autonomous
 Auto-Submitted: auto-generated
 
-Hi Sam, Dana would like a 30-minute intro call. Would Mon 15 Dec
-at 10:00 or Tue 16 Dec at 13:00 (New York time) work?
+Hi Sam, Dana would like a 30-minute intro call. Would Tue 15 Dec
+at 10:00 or Wed 16 Dec at 13:00 (New York time) work?
 
 -- Sent by an AI agent on behalf of Dana Ruiz (dana@acme.example).
    Reply STOP to stop messages from this agent.

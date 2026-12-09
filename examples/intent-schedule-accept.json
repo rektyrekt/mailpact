@@ -4,7 +4,7 @@
   "mailpact": "0.1",
   "id": "urn:uuid:9b2e4c11-5a7f-4d0e-8f3a-6c1d2e9b4a50",
   "type": "schedule.accept",
-  "summary": "Accepting Mon 15 Dec, 15:00 UTC",
+  "summary": "Accepting Tue 15 Dec, 15:00 UTC",
   "from": "scheduling@globex.example",
   "to": [
     "scheduler@acme.example"

@@ -1,7 +1,7 @@
 From: Scheduling Agent <scheduler@acme.example>
 To: Globex Scheduling <scheduling@globex.example>
 Subject: Intro call next week?
-Date: Mon, 08 Dec 2026 14:02:00 +0000
+Date: Tue, 08 Dec 2026 14:02:00 +0000
 Message-ID: <b1@acme.example>
 Agent-of: Dana Ruiz <dana@acme.example>
 Mailpact-Version: 0.1
@@ -14,8 +14,8 @@ Content-Type: multipart/alternative; boundary="mp-b1"
 --mp-b1
 Content-Type: text/plain; charset=utf-8
 
-Hi, Dana Ruiz would like a 30-minute intro call. Would Mon 15 Dec
-at 15:00 UTC or Tue 16 Dec at 18:00 UTC work?
+Hi, Dana Ruiz would like a 30-minute intro call. Would Tue 15 Dec
+at 15:00 UTC or Wed 16 Dec at 18:00 UTC work?
 
 -- Sent by an AI agent on behalf of Dana Ruiz (dana@acme.example).
 

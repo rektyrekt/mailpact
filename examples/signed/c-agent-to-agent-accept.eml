@@ -1,0 +1,59 @@
+From: Globex Scheduling Agent <scheduling@globex.example>
+To: Scheduling Agent <scheduler@acme.example>
+Subject: Re: Intro call next week?
+Date: Tue, 08 Dec 2026 14:05:30 +0000
+Message-ID: <c1@globex.example>
+In-Reply-To: <b1@acme.example>
+References: <b1@acme.example>
+Agent-of: Lee Chen <lee@globex.example>
+Mailpact-Version: 0.1
+Mailpact-Autonomy: autonomous
+Mailpact-Hops: 1
+Auto-Submitted: auto-replied
+Mailpact-Signature: eyJhbGciOiJFZERTQSIsImtpZCI6Imdsb2JleC0yMDI2In0..LINy0A_
+ N_t18TLtPq3XRPryF5V68YMaTgjL3Yw4wGDv9Atr7p0EO5Ym8YXymSBRsURHfd3uqIBfYq3hyHS
+ pQAA
+MIME-Version: 1.0
+Content-Type: multipart/mixed; boundary="mp-mix-cb6705c877e558c3"
+
+--mp-mix-cb6705c877e558c3
+Content-Type: multipart/alternative; boundary="mp-alt-cb6705c877e558c3"
+
+--mp-alt-cb6705c877e558c3
+Content-Type: text/plain; charset=utf-8
+
+Tue 15 Dec at 15:00 UTC works. The calendar invite is attached.
+
+-- Sent by an AI agent on behalf of Lee Chen (lee@globex.example).
+   Reply STOP to stop messages from this agent.
+
+--mp-alt-cb6705c877e558c3
+Content-Type: application/ld+json; charset=utf-8
+Content-Purpose: Machine-readable
+Content-Transfer-Encoding: base64
+
+ewogICJAY29udGV4dCI6ICJodHRwczovL3czaWQub3JnL21haWxwYWN0L25zLzAuMSIsCiAgIkB0
+eXBlIjogIkludGVudCIsCiAgIm1haWxwYWN0IjogIjAuMSIsCiAgImlkIjogInVybjp1dWlkOjli
+MmU0YzExLTVhN2YtNGQwZS04ZjNhLTZjMWQyZTliNGE1MCIsCiAgInR5cGUiOiAic2NoZWR1bGUu
+YWNjZXB0IiwKICAic3VtbWFyeSI6ICJBY2NlcHRpbmcgVHVlIDE1IERlYywgMTU6MDAgVVRDIiwK
+ICAiZnJvbSI6ICJzY2hlZHVsaW5nQGdsb2JleC5leGFtcGxlIiwKICAidG8iOiBbCiAgICAic2No
+ZWR1bGVyQGFjbWUuZXhhbXBsZSIKICBdLAogICJjcmVhdGVkIjogIjIwMjYtMTItMDhUMTQ6MDU6
+MzBaIiwKICAiZGF0YSI6IHsKICAgICJzbG90IjogIjIwMjYtMTItMTVUMTU6MDA6MDBaIgogIH0s
+CiAgImluX3JlcGx5X3RvIjogInVybjp1dWlkOjNmMWM5YTJlLTdiNGQtNGUxYS05YzU1LTBkMmY4
+ZTZhMWI3NyIsCiAgInJlcXVpcmVzIjogIm5vbmUiCn0K
+--mp-alt-cb6705c877e558c3--
+
+--mp-mix-cb6705c877e558c3
+Content-Type: text/calendar; method=REQUEST; charset=utf-8
+Content-Disposition: attachment; filename="invite.ics"
+Content-Transfer-Encoding: base64
+
+QkVHSU46VkNBTEVOREFSDQpWRVJTSU9OOjIuMA0KUFJPRElEOi0vL01haWxwYWN0Ly9FeGFtcGxl
+Ly9FTg0KTUVUSE9EOlJFUVVFU1QNCkJFR0lOOlZFVkVOVA0KVUlEOjliMmU0YzExLTVhN2YtNGQw
+ZS04ZjNhLTZjMWQyZTliNGE1MEBnbG9iZXguZXhhbXBsZQ0KRFRTVEFNUDoyMDI2MTIwOFQxNDA1
+MzBaDQpEVFNUQVJUOjIwMjYxMjE1VDE1MDAwMFoNCkRURU5EOjIwMjYxMjE1VDE1MzAwMFoNClNV
+TU1BUlk6SW50cm8gY2FsbDogRGFuYSBSdWl6IGFuZCBMZWUgQ2hlbg0KT1JHQU5JWkVSOm1haWx0
+bzpzY2hlZHVsaW5nQGdsb2JleC5leGFtcGxlDQpBVFRFTkRFRTtSU1ZQPVRSVUU6bWFpbHRvOmRh
+bmFAYWNtZS5leGFtcGxlDQpBVFRFTkRFRTptYWlsdG86bGVlQGdsb2JleC5leGFtcGxlDQpFTkQ6
+VkVWRU5UDQpFTkQ6VkNBTEVOREFSDQo=
+--mp-mix-cb6705c877e558c3--

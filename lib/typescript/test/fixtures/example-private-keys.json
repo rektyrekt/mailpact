@@ -1,0 +1,21 @@
+{
+  "_comment": "EXAMPLE KEYS ONLY. These private keys are public on purpose so anyone can reproduce the signed examples. Never use them for real mail.",
+  "acme.example": {
+    "crv": "Ed25519",
+    "d": "8wQR8kOq4Ft26GRCXKDbKK9qxMC9eGCX6reeuoYJQbs",
+    "x": "OCMAUBA-9jSDcDgBtogFruXXGdPjk31c4h1P9Fp4PoA",
+    "kty": "OKP",
+    "kid": "acme-2026",
+    "alg": "EdDSA",
+    "use": "sig"
+  },
+  "globex.example": {
+    "crv": "Ed25519",
+    "d": "JjQ1_HvVWZYpRRaHYGoVVAmpra7GyeMLCcpFKihkveA",
+    "x": "CgEuJ6E4oedt0hR3QQzSqdkrcyctLmQxH0VAjeWmdfo",
+    "kty": "OKP",
+    "kid": "globex-2026",
+    "alg": "EdDSA",
+    "use": "sig"
+  }
+}
