@@ -1,0 +1,39 @@
+{
+  "name": "mailpact-service",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Prototype email service for AI agents, built on Mailpact: custom addresses, bring-your-own-domain, signed Mailpact mail, daily limits and abuse basics.",
+  "license": "Apache-2.0",
+  "type": "module",
+  "bin": {
+    "mailpact-service": "./dist/cli.js"
+  },
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "engines": {
+    "node": ">=22.13"
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test": "vitest run",
+    "start": "npm run build && node dist/cli.js start",
+    "demo": "npm run build && node scripts/demo.mjs"
+  },
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/rektyrekt/mailpact.git",
+    "directory": "service"
+  },
+  "dependencies": {
+    "mailauth": "^8.2.0",
+    "mailpact": "file:../lib/typescript",
+    "nodemailer": "^10.6.5",
+    "smtp-server": "^3.21.9"
+  },
+  "devDependencies": {
+    "@types/node": "^22.20.7",
+    "typescript": "^7.0.2",
+    "vitest": "^5.1.2"
+  }
+}
