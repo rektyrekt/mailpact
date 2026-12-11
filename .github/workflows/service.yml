@@ -3,9 +3,9 @@ name: Agent mail service
 on:
   push:
     branches: [main]
-    paths: ["service/**", "lib/typescript/**", "mcp-server/src/mailbox/**", ".github/workflows/service.yml"]
+    paths: ["service/**", "lib/typescript/**", "mcp-server/src/mailbox/**", ".github/workflows/service.yml", ".github/workflows/deploy-free.yml"]
   pull_request:
-    paths: ["service/**", "lib/typescript/**", "mcp-server/src/mailbox/**", ".github/workflows/service.yml"]
+    paths: ["service/**", "lib/typescript/**", "mcp-server/src/mailbox/**", ".github/workflows/service.yml", ".github/workflows/deploy-free.yml"]
 
 permissions:
   contents: read
@@ -40,3 +40,6 @@ jobs:
       - name: Demo runs
         working-directory: service
         run: node scripts/demo.mjs
+      - name: Cloudflare Worker build bundles
+        working-directory: service
+        run: npx --yes wrangler@4 deploy --dry-run --outdir /tmp/worker -c deploy/free/wrangler.jsonc

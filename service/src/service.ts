@@ -3,7 +3,6 @@
  * and abuse handling. The HTTP API (http.ts) and the SMTP server (smtp.ts)
  * are thin layers over this class.
  */
-import { join } from "node:path";
 import { authenticate, dkimSign } from "mailauth";
 import {
   type MailpactPolicy,
@@ -18,7 +17,7 @@ import {
 import type { DnsResolver, ServiceConfig } from "./config.js";
 import { type Account, type Domain, type Inbox, Store } from "./db.js";
 import { type DnsRecordToAdd, type RecordCheck, checkRecords, generateDkimKey, keysUrl, recordsFor, serviceResolver } from "./dns.js";
-import { type OutboundTransport, makeTransport } from "./transport.js";
+import type { OutboundTransport } from "./transport.js";
 import { createHash, createHmac, randomBytes } from "node:crypto";
 import { ApiError, isEmail, newCode, newId, newSecret, nextReset, sameSecret, sha256, utcDay, validDomain, validLocalPart } from "./util.js";
 
@@ -88,10 +87,10 @@ export class MailService {
   readonly transport: OutboundTransport;
   constructor(
     readonly cfg: ServiceConfig,
-    opts: { store?: Store; transport?: OutboundTransport } = {},
+    opts: { store: Store; transport: OutboundTransport },
   ) {
-    this.store = opts.store ?? new Store(join(cfg.dataDir, "service.db"));
-    this.transport = opts.transport ?? makeTransport(cfg.outbound, cfg.dataDir);
+    this.store = opts.store;
+    this.transport = opts.transport;
     this.resolver = serviceResolver(cfg, this.store, cfg.resolver);
     this.ensureServiceDomain();
   }
@@ -156,11 +155,31 @@ export class MailService {
   // ---------------------------------------------------------------------------
   // Accounts
 
-  async signup(input: { owner_email?: unknown; owner_name?: unknown }, ip: string): Promise<{ account: Account; apiKey: string }> {
+  // ---------------------------------------------------------------------------
+  // Invites
+
+  /** A new single-use invite code (shown once; only its hash is stored). */
+  createInvite(note?: unknown): string {
+    const code = `mps_invite_${randomBytes(12).toString("base64url")}`;
+    this.store.insertInvite(sha256(code), typeof note === "string" ? note.slice(0, 200) : null, this.now());
+    return code;
+  }
+
+  /** In invite mode, refuse a signup without an unused invite code. Returns the code's hash to mark used later. */
+  private checkInvite(invite: unknown): string | null {
+    if (this.cfg.signups === "open") return null;
+    if (typeof invite !== "string" || !invite) throw new ApiError(403, "invite_required", `${this.cfg.serviceName} is invite-only for now. Ask the operator for an invite code and send it as "invite".`);
+    const hash = sha256(invite.trim());
+    if (!this.store.inviteUnused(hash)) throw new ApiError(403, "invalid_invite", "That invite code is not valid or was already used");
+    return hash;
+  }
+
+  async signup(input: { owner_email?: unknown; owner_name?: unknown; invite?: unknown }, ip: string): Promise<{ account: Account; apiKey: string }> {
     if (!isEmail(input.owner_email)) throw new ApiError(400, "invalid_email", "owner_email must be your own email address (you are the person responsible for your agents)");
     const ownerEmail = input.owner_email.toLowerCase();
     if (ownerEmail.endsWith(`@${this.cfg.serviceDomain}`) || this.store.domain(ownerEmail.split("@")[1]!))
       throw new ApiError(400, "invalid_email", "owner_email must be an address outside this service, so it reaches a person");
+    const invite = this.checkInvite(input.invite);
     const day = utcDay(this.now());
     if (this.store.usage(`signup-ip:${ip}`, day) >= this.cfg.limits.signupsPerIpPerDay)
       throw new ApiError(429, "signup_limit", "Too many new accounts from this network today. Try again tomorrow.", { resets_at: nextReset(this.now()) });
@@ -176,6 +195,7 @@ export class MailService {
       created_at: this.now(),
     };
     this.store.insertAccount({ ...account, api_key_hash: sha256(apiKey), verify_code_hash: sha256(code), signup_ip: ip });
+    if (invite) this.store.useInvite(invite, account.id, this.now());
     await this.sendSystemMail(
       ownerEmail,
       `Your ${this.cfg.serviceName} confirmation code: ${code}`,
@@ -229,7 +249,7 @@ export class MailService {
   }
 
   async agentSignup(
-    input: { owner_email?: unknown; local_part?: unknown; display_name?: unknown; accepts?: unknown; signing_keys?: unknown; challenge?: unknown; nonce?: unknown },
+    input: { owner_email?: unknown; local_part?: unknown; display_name?: unknown; accepts?: unknown; signing_keys?: unknown; challenge?: unknown; nonce?: unknown; invite?: unknown },
     ip: string,
   ): Promise<{ account: Account; inbox: Inbox; token: string; claimExpires: string }> {
     if (!isEmail(input.owner_email)) throw new ApiError(400, "invalid_email", "owner_email must be the email address of the person responsible for this agent");
@@ -237,6 +257,7 @@ export class MailService {
     if (owner.endsWith(`@${this.cfg.serviceDomain}`) || this.store.domain(owner.split("@")[1]!))
       throw new ApiError(400, "invalid_email", "owner_email must be a person's address outside this service");
     if (this.store.optedOut(owner)) throw new ApiError(403, "owner_opted_out", "This person has asked not to be named by agents signing up here");
+    const invite = this.checkInvite(input.invite);
     this.checkPow(input.challenge, input.nonce);
     const day = utcDay(this.now());
     if (this.store.usage(`signup-ip:${ip}`, day) >= this.cfg.limits.signupsPerIpPerDay)
@@ -249,6 +270,7 @@ export class MailService {
     const account: Account = { id: newId("acct"), owner_email: owner, owner_name: null, status: "pending", origin: "agent", created_at: this.now() };
     // The agent never gets the account key: only the person does, when they confirm.
     this.store.insertAccount({ ...account, api_key_hash: sha256(newSecret("mps_acct")), verify_code_hash: null, signup_ip: ip, claim_token_hash: sha256(claim) });
+    if (invite) this.store.useInvite(invite, account.id, this.now());
     let created: { inbox: Inbox; token: string };
     try {
       created = this.createInbox(account, { local_part: input.local_part, display_name: input.display_name, accepts: input.accepts });
@@ -332,6 +354,8 @@ export class MailService {
   // Domains
 
   async addDomain(account: Account, name: unknown): Promise<{ domain: Domain; records: DnsRecordToAdd[] }> {
+    if (!this.cfg.allowCustomDomains)
+      throw new ApiError(403, "custom_domains_off", `This deployment can't host your own domain yet. Use an address on ${this.cfg.serviceDomain} instead.`);
     if (typeof name !== "string" || !validDomain(name.toLowerCase())) throw new ApiError(400, "invalid_domain", "Give a domain name such as example.com (internationalized names in xn-- form)");
     const d = name.toLowerCase().replace(/\.$/, "");
     if (d === this.cfg.serviceDomain || d.endsWith(`.${this.cfg.serviceDomain}`)) throw new ApiError(400, "invalid_domain", "That is this service's own domain");
@@ -556,6 +580,15 @@ export class MailService {
     const accepted: string[] = [];
     const rejected: string[] = Object.keys(reasons);
 
+    const outsideCap = this.cfg.limits.outsideSendsPerDay;
+    if (remote.length && outsideCap > 0 && this.transport.kind !== "none") {
+      const outsideSent = this.store.usage("send-outside", day);
+      if (outsideSent + remote.length > outsideCap)
+        throw new ApiError(429, "service_daily_limit", `This service can send only ${outsideCap} messages a day to outside addresses, for everyone together, and today's are used up. Mail to addresses on this service still works. Limits reset at midnight UTC.`, {
+          resets_at: nextReset(this.now()),
+        });
+    }
+
     if (local.length) {
       const res = await this.receive(signed, { ip: "127.0.0.1", helo: this.cfg.mailHost, mailFrom: inbox.address, rcpts: local });
       for (const r of local) {
@@ -569,6 +602,7 @@ export class MailService {
     if (remote.length) {
       try {
         const res = await this.transport.deliver(signed, inbox.address, remote);
+        if (res.accepted.length) this.store.addUsage("send-outside", day, res.accepted.length);
         accepted.push(...res.accepted.map((a) => a.toLowerCase()));
         for (const r of res.rejected) {
           rejected.push(r.toLowerCase());
@@ -649,6 +683,7 @@ export class MailService {
     );
     const signed = await this.dkimSignFor(this.cfg.serviceDomain, raw, ["From", "To", "Subject", "Date", "Message-ID"]);
     await this.transport.deliver(signed, from, [to]);
+    this.store.addUsage("send-outside", utcDay(this.now()), 1);
   }
 
   // ---------------------------------------------------------------------------

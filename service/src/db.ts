@@ -1,11 +1,10 @@
 /**
- * Storage: one SQLite file (Node's built-in node:sqlite, so nothing to install).
+ * Storage: one SQLite database (a file through Node's built-in node:sqlite, or
+ * a Cloudflare Durable Object's storage; see sql.ts).
  * Secrets (API keys, inbox tokens, verification codes) are stored only as
  * SHA-256 hashes; the plain value is shown once, when it is created.
  */
-import { mkdirSync } from "node:fs";
-import { dirname } from "node:path";
-import { DatabaseSync } from "node:sqlite";
+import type { Row, SqlDb } from "./sql.js";
 
 export type AccountStatus = "pending" | "active" | "suspended";
 export type InboxStatus = "active" | "paused" | "deleted";
@@ -75,6 +74,13 @@ CREATE TABLE IF NOT EXISTS accounts (
   origin TEXT NOT NULL DEFAULT 'person',
   claim_token_hash TEXT,
   created_at INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS invites (
+  code_hash TEXT PRIMARY KEY,
+  note TEXT,
+  created_at INTEGER NOT NULL,
+  used_by TEXT,
+  used_at INTEGER
 );
 CREATE TABLE IF NOT EXISTS owner_optouts (
   email TEXT PRIMARY KEY,
@@ -156,7 +162,6 @@ CREATE TABLE IF NOT EXISTS abuse_reports (
 );
 `;
 
-type Row = Record<string, unknown>;
 
 function toInbox(r: Row | undefined): Inbox | undefined {
   if (!r) return undefined;
@@ -219,19 +224,34 @@ function toMessage(r: Row): StoredMessage {
 }
 
 export class Store {
-  readonly db: DatabaseSync;
-  constructor(path: string) {
-    if (path !== ":memory:") mkdirSync(dirname(path), { recursive: true });
-    this.db = new DatabaseSync(path);
-    this.db.exec("PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON;");
+  constructor(readonly db: SqlDb) {
     this.db.exec(SCHEMA);
     // Databases made before agent self-signup existed.
     const cols = (this.db.prepare("PRAGMA table_info(accounts)").all() as Row[]).map((r) => r.name);
     if (!cols.includes("origin")) this.db.exec("ALTER TABLE accounts ADD COLUMN origin TEXT NOT NULL DEFAULT 'person'");
     if (!cols.includes("claim_token_hash")) this.db.exec("ALTER TABLE accounts ADD COLUMN claim_token_hash TEXT");
   }
+  // Invites ------------------------------------------------------------------
+  insertInvite(codeHash: string, note: string | null, now: number): void {
+    this.db.prepare("INSERT INTO invites (code_hash, note, created_at) VALUES (?,?,?)").run(codeHash, note, now);
+  }
+  inviteUnused(codeHash: string): boolean {
+    return !!this.db.prepare("SELECT 1 AS ok FROM invites WHERE code_hash = ? AND used_by IS NULL").get(codeHash);
+  }
+  useInvite(codeHash: string, accountId: string, now: number): boolean {
+    return Number(this.db.prepare("UPDATE invites SET used_by = ?, used_at = ? WHERE code_hash = ? AND used_by IS NULL").run(accountId, now, codeHash).changes) > 0;
+  }
+  invites(): { note: string | null; created_at: number; used_by: string | null; used_at: number | null }[] {
+    return (this.db.prepare("SELECT note, created_at, used_by, used_at FROM invites ORDER BY created_at").all() as Row[]).map((r) => ({
+      note: (r.note as string | null) ?? null,
+      created_at: Number(r.created_at),
+      used_by: (r.used_by as string | null) ?? null,
+      used_at: r.used_at === null || r.used_at === undefined ? null : Number(r.used_at),
+    }));
+  }
+
   close(): void {
-    this.db.close();
+    this.db.close?.();
   }
 
   // Accounts -----------------------------------------------------------------

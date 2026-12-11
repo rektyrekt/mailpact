@@ -2,7 +2,8 @@ import type { Server } from "node:http";
 import type { SMTPServer } from "smtp-server";
 import type { ServiceConfig } from "./config.js";
 import { createApi } from "./http.js";
-import { MailService } from "./service.js";
+import type { MailService } from "./service.js";
+import { nodeService } from "./node.js";
 import { createSmtpServer } from "./smtp.js";
 
 export interface Running {
@@ -15,7 +16,7 @@ export interface Running {
 }
 
 /** Start the HTTP API and the inbound SMTP server. Port 0 picks a free port (tests). */
-export async function startService(cfg: ServiceConfig, service = new MailService(cfg)): Promise<Running> {
+export async function startService(cfg: ServiceConfig, service: MailService = nodeService(cfg)): Promise<Running> {
   const http = createApi(service);
   const smtp = createSmtpServer(service);
   await new Promise<void>((ok, fail) => http.once("error", fail).listen(cfg.httpPort, cfg.listenHost, () => ok()));

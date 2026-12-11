@@ -1,0 +1,62 @@
+name: Deploy free service
+
+# Runs the free (Cloudflare + Resend) deployment of the agent mail service.
+# Start it from the Actions tab: "Deploy free service" -> "Run workflow".
+# It needs two repository secrets: CLOUDFLARE_API_TOKEN and RESEND_API_KEY
+# (see service/deploy/free/README.md). Results show on the run's summary page.
+
+on:
+  workflow_dispatch:
+    inputs:
+      action:
+        description: "deploy = set up and deploy, invite = make invite codes, status = check"
+        type: choice
+        options: [deploy, invite, status]
+        default: deploy
+      count:
+        description: "How many invite codes (invite only)"
+        default: "1"
+      note:
+        description: "Who the invites are for (optional, invite only)"
+        default: ""
+
+permissions:
+  contents: read
+
+concurrency:
+  group: deploy-free
+  cancel-in-progress: false
+
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: |
+            lib/typescript/package-lock.json
+            service/package-lock.json
+      - name: Build the reference library
+        if: inputs.action == 'deploy'
+        working-directory: lib/typescript
+        run: npm ci && npm run build
+      - name: Install
+        if: inputs.action == 'deploy'
+        working-directory: service
+        run: npm ci
+      - name: Run
+        working-directory: service
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          RESEND_API_KEY: ${{ secrets.RESEND_API_KEY }}
+          COUNT: ${{ inputs.count }}
+          NOTE: ${{ inputs.note }}
+        run: |
+          if [ "${{ inputs.action }}" = "invite" ]; then
+            node deploy/free/setup.mjs invite "$COUNT" "$NOTE"
+          else
+            node deploy/free/setup.mjs "${{ inputs.action }}"
+          fi

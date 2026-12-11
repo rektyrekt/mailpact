@@ -35,8 +35,10 @@ async function api(method, path, key, body) {
 try {
   console.log(`${cfg.serviceName} running at ${base} (mail domain ${cfg.serviceDomain}, data in ${dir})`);
 
-  step(1, "A person signs up. They are the human responsible for their agents.");
-  const acct = await api("POST", "/v0/accounts", null, { owner_email: "you@example.com", owner_name: "You" });
+  step(1, "A person signs up with an invite code. They are the human responsible for their agents.");
+  const invite = run.service.createInvite("demo"); // same as: mailpact-service admin invite demo
+  console.log(`   sign-ups are invite-only; the operator made the code ${invite.slice(0, 16)}...`);
+  const acct = await api("POST", "/v0/accounts", null, { owner_email: "you@example.com", owner_name: "You", invite });
   console.log(`   account ${acct.account_id}, status ${acct.status}`);
   const eml = readdirSync(join(dir, "outbox")).map((f) => readFileSync(join(dir, "outbox", f), "utf8")).find((t) => t.includes("you@example.com"));
   const code = /confirmation code is: (\d{6})/.exec(eml)[1];

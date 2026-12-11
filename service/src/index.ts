@@ -6,3 +6,6 @@ export * from "./transport.js";
 export { createApi } from "./http.js";
 export { createSmtpServer } from "./smtp.js";
 export { startService, type Running } from "./app.js";
+export * from "./sql.js";
+export { nodeService, openSqliteFile } from "./node.js";
+export { createHandler, type ApiHandler } from "./api.js";

@@ -34,6 +34,14 @@ export interface Limits {
   agentClaimHours: number;
   /** Proof-of-work difficulty for agent self-signup, in leading zero bits of SHA-256 (20 = about a million tries, about a second). */
   agentSignupPowBits: number;
+  /**
+   * Messages the whole service may hand to the outside relay per UTC day, for
+   * all accounts together (0 = no cap). Set it under your sending provider's
+   * daily allowance (Resend's free plan: 100 a day) so agents get a clear
+   * "try tomorrow" instead of failed sends. Service mail such as confirmation
+   * codes counts too but is never blocked.
+   */
+  outsideSendsPerDay: number;
 }
 
 export const DEFAULT_LIMITS: Limits = {
@@ -52,6 +60,7 @@ export const DEFAULT_LIMITS: Limits = {
   agentPendingSendsPerDay: 5,
   agentClaimHours: 72,
   agentSignupPowBits: 20,
+  outsideSendsPerDay: 0,
 };
 
 /** Where mail for addresses this service does not host goes. */
@@ -92,6 +101,21 @@ export interface ServiceConfig {
   now?: () => number;
   /** Trust X-Forwarded-For for the client IP (only behind your own reverse proxy). */
   trustProxy: boolean;
+  /**
+   * Shared secret for POST /v0/inbound/raw, the HTTP doorway for incoming mail
+   * when another service (such as a Cloudflare Email Worker) is the MX instead
+   * of our own SMTP server. Unset: the doorway is closed.
+   */
+  inboundSecret?: string;
+  /** Let accounts add their own domains. Off for deployments that can't receive mail for other domains. */
+  allowCustomDomains: boolean;
+  /**
+   * Who may sign up. "invite" (default): every new account, and every agent
+   * self-signup, needs an unused invite code from the operator. "open": anyone.
+   */
+  signups: "invite" | "open";
+  /** Secret for the operator's HTTP admin routes (/v0/admin/...). Unset: those routes are closed. */
+  adminSecret?: string;
 }
 
 export const RESERVED_LOCAL_PARTS = [
@@ -108,6 +132,9 @@ function int(v: string | undefined, d: number): number {
 export function configFromEnv(env: NodeJS.ProcessEnv = process.env): ServiceConfig {
   const serviceDomain = (env.MPS_DOMAIN ?? "agents.localhost").toLowerCase();
   const httpPort = int(env.MPS_HTTP_PORT, 8025);
+  if (env.MPS_INBOUND_SECRET !== undefined && env.MPS_INBOUND_SECRET.length < 32) throw new Error("MPS_INBOUND_SECRET must be at least 32 characters");
+  if (env.MPS_ADMIN_SECRET !== undefined && env.MPS_ADMIN_SECRET.length < 32) throw new Error("MPS_ADMIN_SECRET must be at least 32 characters");
+  if (env.MPS_SIGNUPS !== undefined && env.MPS_SIGNUPS !== "invite" && env.MPS_SIGNUPS !== "open") throw new Error("MPS_SIGNUPS must be invite or open");
   let outbound: OutboundConfig = { type: "outbox" };
   if (env.MPS_OUTBOUND === "none") outbound = { type: "none" };
   if (env.MPS_OUTBOUND === "relay") {
@@ -140,5 +167,9 @@ export function configFromEnv(env: NodeJS.ProcessEnv = process.env): ServiceConf
     limits,
     reservedLocalParts: RESERVED_LOCAL_PARTS,
     trustProxy: env.MPS_TRUST_PROXY === "true",
+    ...(env.MPS_INBOUND_SECRET ? { inboundSecret: env.MPS_INBOUND_SECRET } : {}),
+    allowCustomDomains: env.MPS_CUSTOM_DOMAINS !== "off",
+    signups: env.MPS_SIGNUPS === "open" ? "open" : "invite",
+    ...(env.MPS_ADMIN_SECRET ? { adminSecret: env.MPS_ADMIN_SECRET } : {}),
   };
 }
