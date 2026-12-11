@@ -17,6 +17,8 @@ export interface ServiceSignupOptions {
   displayName?: string;
   /** Intent types to list in the service's public policy ([] = unlisted). */
   accepts?: string[];
+  /** Invite code, for services that are invite-only. */
+  invite?: string;
   fetch?: typeof globalThis.fetch;
 }
 
@@ -83,6 +85,7 @@ export async function signUpWithService(opts: ServiceSignupOptions): Promise<Ser
       local_part: opts.localPart,
       ...(opts.displayName ? { display_name: opts.displayName } : {}),
       ...(opts.accepts ? { accepts: opts.accepts } : {}),
+      ...(opts.invite ? { invite: opts.invite } : {}),
       signing_keys: [publicJwk],
       challenge: ch.challenge,
       nonce,

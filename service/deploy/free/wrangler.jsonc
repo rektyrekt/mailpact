@@ -1,0 +1,32 @@
+// The free deployment on Cloudflare (see README.md in this folder).
+// Secrets are not here: the deploy workflow sets MPS_RELAY_PASSWORD,
+// MPS_INBOUND_SECRET and MPS_ADMIN_SECRET with `wrangler secret`.
+{
+  "name": "mailpact-service",
+  "main": "../../src/worker.ts",
+  "compatibility_date": "2026-11-01",
+  "compatibility_flags": ["nodejs_compat"],
+  "workers_dev": false,
+  "durable_objects": { "bindings": [{ "name": "SERVICE", "class_name": "MailServiceObject" }] },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["MailServiceObject"] }],
+  "observability": { "enabled": true },
+  "vars": {
+    "MPS_NAME": "Agent Mail (prototype)",
+    "MPS_DOMAIN": "mailpact.dpdns.org",
+    "MPS_PUBLIC_URL": "https://api.mailpact.dpdns.org",
+    "MPS_MAIL_HOST": "api.mailpact.dpdns.org",
+    "MPS_OUTBOUND": "relay",
+    "MPS_RELAY_HOST": "smtp.resend.com",
+    "MPS_RELAY_PORT": "465",
+    "MPS_RELAY_SECURE": "true",
+    "MPS_RELAY_USER": "resend",
+    "MPS_SIGNUPS": "invite",
+    "MPS_CUSTOM_DOMAINS": "off",
+    // Resend's free plan sends 100 a day; keep 10 spare for confirmation codes.
+    "MPS_LIMIT_OUTSIDE_SENDS_PER_DAY": "90",
+    // Durable Object rows hold at most 2 MB, so keep messages well under that.
+    "MPS_LIMIT_MAX_MESSAGE_BYTES": "1500000",
+    "MPS_LIMIT_SIGNUPS_PER_IP_PER_DAY": "5"
+  },
+  "routes": [{ "pattern": "api.mailpact.dpdns.org", "custom_domain": true }]
+}

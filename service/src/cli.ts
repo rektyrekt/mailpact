@@ -9,12 +9,13 @@
 import { configFromEnv } from "./config.js";
 import { recordsFor } from "./dns.js";
 import { startService } from "./app.js";
-import { MailService } from "./service.js";
+import { nodeService } from "./node.js";
 
 const HELP = `mailpact-service: prototype email service for AI agents (Mailpact)
 
   start                       Run the HTTP API and the inbound SMTP server
   dns                         Show the DNS records the service's own domain needs
+  admin invite [note]         Make a single-use invite code (sign-ups are invite-only by default)
   admin token <address>       Make a new token for an inbox (e.g. abuse@<domain>) and print it
   admin activate <account>    Mark an account's owner email as confirmed
   admin suspend <account>     Stop an account from doing anything
@@ -22,7 +23,8 @@ const HELP = `mailpact-service: prototype email service for AI agents (Mailpact)
   admin reports               List abuse reports
 
 Settings: MPS_DOMAIN, MPS_PUBLIC_URL, MPS_MAIL_HOST, MPS_HTTP_PORT, MPS_SMTP_PORT,
-MPS_LISTEN, MPS_DATA_DIR, MPS_OUTBOUND (outbox|relay|none), MPS_RELAY_*, MPS_LIMIT_*.
+MPS_LISTEN, MPS_DATA_DIR, MPS_OUTBOUND (outbox|relay|none), MPS_RELAY_*, MPS_LIMIT_*,
+MPS_SIGNUPS (invite|open), MPS_ADMIN_SECRET, MPS_INBOUND_SECRET, MPS_CUSTOM_DOMAINS (on|off).
 See README.md.`;
 
 async function main(argv: string[]): Promise<void> {
@@ -42,7 +44,7 @@ async function main(argv: string[]): Promise<void> {
     return;
   }
   if (cmd === "dns") {
-    const svc = new MailService(cfg);
+    const svc = nodeService(cfg);
     const d = svc.store.domain(cfg.serviceDomain)!;
     for (const r of recordsFor(cfg, d)) console.log(`${r.type}\t${r.name}\t${r.priority !== undefined ? `${r.priority} ` : ""}${r.value}\n\t(${r.purpose}${r.required ? ", required" : ""})`);
     console.log(`A/AAAA\t${cfg.mailHost}\t<this server's public IP address>\n\t(where the MX points)`);
@@ -50,9 +52,10 @@ async function main(argv: string[]): Promise<void> {
     return;
   }
   if (cmd === "admin") {
-    const svc = new MailService(cfg);
+    const svc = nodeService(cfg);
     try {
-      if (sub === "token" && arg) console.log(svc.operatorToken(arg));
+      if (sub === "invite") console.log(svc.createInvite(arg));
+      else if (sub === "token" && arg) console.log(svc.operatorToken(arg));
       else if (sub === "activate" && arg) svc.activateAccount(arg);
       else if (sub === "suspend" && arg) svc.suspendAccount(arg);
       else if (sub === "resume" && arg) svc.resumeInbox(arg);

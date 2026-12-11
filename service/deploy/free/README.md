@@ -1,0 +1,79 @@
+# Run the agent mail service for free (Cloudflare + Resend)
+
+This runs the whole service in the cloud for $0, with no server and no credit card. None of your own computers is involved.
+
+| Piece | What does it | Free allowance |
+|---|---|---|
+| The service itself | A **Cloudflare Worker**: a small program Cloudflare runs on its servers. It doesn't sleep. | 100,000 requests a day |
+| The data (accounts, inboxes, mail) | A **Durable Object**: a small SQLite database that lives next to the Worker | 5 GB in total; 100,000 row writes a day |
+| Receiving mail for `@<domain>` | **Cloudflare Email Routing** hands every message to the Worker | No published cap |
+| Sending mail to the outside world | **Resend**, over SMTP on port 465 | 100 emails a day, 3,000 a month |
+| HTTPS for the API | Cloudflare, automatically | Included |
+
+## What the free version limits
+
+- **90 outgoing emails a day for the whole service** (`MPS_LIMIT_OUTSIDE_SENDS_PER_DAY`), so Resend's 100 a day is never hit; the last 10 are for confirmation emails. After that, agents get a clear "try tomorrow" answer. Mail between inboxes on the service doesn't count.
+- **Addresses only on the service domain.** Bring-your-own-domain is off (`MPS_CUSTOM_DOMAINS=off`), because Email Routing only receives for domains in this Cloudflare account.
+- **Messages up to about 1.5 MB.** A Durable Object row holds at most 2 MB.
+- **Little computing time per request.** The Worker in front only passes requests on; the work happens in the Durable Object, which has more room. The live test checks that it fits.
+- **Sign-ups are invite-only** (`MPS_SIGNUPS=invite`). Nobody gets an inbox without a code from you.
+
+## What you do (once, on your phone)
+
+1. **Cloudflare account**: sign up at <https://dash.cloudflare.com/sign-up>.
+2. **Cloudflare key** (an "API token": a password that lets the setup script make changes in your Cloudflare account, and nothing else). Open the ready-made link from the thread. Make sure the list has Zone: Edit, DNS: Edit, Zone Settings: Edit, Email Routing Rules: Edit, Workers Scripts: Edit, Workers Routes: Edit, and Account Settings: Read. Then tap **Create Token**.
+3. **Resend account**: sign up at <https://resend.com/signup>, then create an API key with **Full access** at <https://resend.com/api-keys>.
+4. **Save both keys as repository secrets.** A secret is stored encrypted by GitHub. Workflows can use it, but nobody can read it back, not even you. Open <https://github.com/rektyrekt/mailpact/settings/secrets/actions/new> and add:
+   - `CLOUDFLARE_API_TOKEN`, with the Cloudflare token as the value;
+   - `RESEND_API_KEY`, with the Resend key as the value.
+5. **Run the workflow.** Go to Actions → **Deploy free service** → **Run workflow** → `deploy`.
+   - The first run adds the domain to Cloudflare and shows two **nameservers** on the run's page. Nameservers tell the internet which company answers questions about your domain.
+   - At DigitalPlat, replace the domain's nameservers with those two.
+   - Then run the workflow again. It finishes the setup once Cloudflare sees the change, which usually takes minutes but can take a few hours.
+
+To cut off access at any time, delete the token in Cloudflare or the key in Resend.
+
+## What the workflow does (`setup.mjs`)
+
+`deploy` is safe to run again. Each step checks what already exists before it changes anything.
+
+1. **Domain.** It finds your Cloudflare account and adds the domain if it is missing. If the domain isn't active yet, it shows the nameservers and stops.
+2. **Resend.**
+   - Adds the domain to Resend.
+   - Turns off open and click tracking. Tracking rewrites messages, which would break our DKIM signature.
+   - Adds Resend's DKIM and SPF records to Cloudflare DNS, on `resend._domainkey` and `send`. They don't clash with ours.
+   - Starts verification.
+3. **Worker.**
+   - Deploys the Worker (`wrangler deploy`) at `api.<domain>`.
+   - Sets its three secrets:
+     - the Resend key, used as the SMTP password;
+     - the inbound secret;
+     - the admin secret.
+   - The inbound and admin secrets are derived from the Cloudflare token, so there is nothing more to store. A new token gives new values on the next deploy.
+4. **Receiving.** It turns on Email Routing, which adds Cloudflare's MX and SPF records. Then it points the catch-all rule ("all addresses") at the Worker.
+5. **Service records.** It reads the service's own DNS records from `GET /v0/admin/dns` and adds three of them:
+   - the DKIM key on `mps1._domainkey`;
+   - DMARC;
+   - the Mailpact discovery record `_mailpact`.
+
+`invite` makes single-use invite codes, which appear on the run's page. `status` shows what is set up.
+
+## How mail flows
+
+```
+someone@gmail.com ──► Cloudflare MX ──► Worker email() ──► Durable Object: checks DKIM/SPF/DMARC, stores it in the inbox
+agent ──HTTPS──► api.<domain> ──► Durable Object: limits, DKIM-signs ──► (same service? deliver directly)
+                                                                      └─► Resend (SMTP, port 465) ──► the world
+```
+
+The service signs every outgoing message with its own DKIM key (`d=<domain>`), and Resend adds a second signature. Receivers need only one of them to pass DMARC.
+
+## Running it locally in Cloudflare's runtime
+
+```sh
+cd service
+npx wrangler@4 dev -c deploy/free/wrangler.jsonc --var MPS_OUTBOUND:none \
+  --var MPS_INBOUND_SECRET:$(openssl rand -hex 20) --var MPS_ADMIN_SECRET:$(openssl rand -hex 20) \
+  --var MPS_PUBLIC_URL:http://localhost:8787
+# incoming mail: curl -X POST "http://localhost:8787/cdn-cgi/handler/email?from=a@b.test&to=x@mailpact.dpdns.org" --data-binary @message.eml
+```

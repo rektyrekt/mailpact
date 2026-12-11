@@ -4,7 +4,8 @@ import { join } from "node:path";
 import { composeMessage, generateSigningKey, type Intent } from "mailpact";
 import { type DnsResolver, DEFAULT_LIMITS, type Limits, RESERVED_LOCAL_PARTS, type ServiceConfig } from "../src/config.js";
 import { startService, type Running } from "../src/app.js";
-import { MailService } from "../src/service.js";
+import type { MailService } from "../src/service.js";
+import { nodeService } from "../src/node.js";
 import type { OutboundResult, OutboundTransport } from "../src/transport.js";
 
 /** Captures outside mail instead of sending it. */
@@ -45,7 +46,7 @@ export interface Harness {
   stop(): Promise<void>;
 }
 
-export async function harness(limits: Partial<Limits> = {}): Promise<Harness> {
+export async function harness(limits: Partial<Limits> = {}, overrides: Partial<ServiceConfig> = {}): Promise<Harness> {
   const dir = mkdtempSync(join(tmpdir(), "mps-"));
   const dns = new FakeDns();
   const now = { t: Date.parse("2026-12-09T12:00:00Z") };
@@ -65,9 +66,12 @@ export async function harness(limits: Partial<Limits> = {}): Promise<Harness> {
     resolver: dns.resolver,
     now: () => now.t,
     trustProxy: true,
+    allowCustomDomains: true,
+    signups: "open",
+    ...overrides,
   };
   const transport = new CaptureTransport();
-  const svc = new MailService(cfg, { transport });
+  const svc = nodeService(cfg, { transport });
   const run = await startService(cfg, svc);
   const base = `http://127.0.0.1:${run.httpPort}`;
   return {

@@ -2,7 +2,7 @@
 
 A small, working email service for AI agents, built on [Mailpact](../spec/mailpact-v0.1.md). A person signs up, picks any address for each of their agents (`scheduler@<service domain>`, or `anything@their-own-domain`), and the agents send and receive ordinary email that also speaks Mailpact: AI disclosure, DKIM, a published Mailpact policy and signing keys, and signed machine-readable intents.
 
-Status: **prototype, local only.** It runs on one computer, keeps everything in one SQLite file, and by default never sends mail outside that computer. The product name is a placeholder (`MPS_NAME`); the brand is still to be chosen and stays separate from mailpact.org. Apache-2.0.
+Status: **prototype.** It runs on one computer, keeps everything in one SQLite file, and by default never sends mail outside that computer. It can also run for free in Cloudflare's cloud, with real mail: see [deploy/free](deploy/free/README.md). The product name is a placeholder (`MPS_NAME`); the brand is still to be chosen and stays separate from mailpact.org. Apache-2.0.
 
 ## Try it (two minutes, nothing leaves your computer)
 
@@ -11,9 +11,10 @@ Needs Node.js 22.13 or newer.
 ```sh
 cd lib/typescript && npm ci && npm run build && cd ../..
 cd service && npm ci
-npm test          # 21 tests: signup, agent self-signup, inboxes, sending, receiving, limits, STOP, abuse, own domains, MCP adapter
+npm test          # 33 tests: signup, invites, agent self-signup, inboxes, sending, receiving, limits, STOP, abuse, own domains, MCP adapter, Cloudflare pieces
 npm run demo      # a narrated walk-through: sign up, two inboxes, a signed meeting proposal, verification
 npm start         # run it: HTTP API on http://127.0.0.1:8025, inbound SMTP on 127.0.0.1:2525
+npx mailpact-service admin invite   # sign-ups are invite-only by default: this prints a code
 ```
 
 ## How the pieces fit
@@ -36,8 +37,13 @@ npm start         # run it: HTTP API on http://127.0.0.1:8025, inbound SMTP on 1
 ```
 
 - `src/service.ts`: all the rules (accounts, inboxes, domains, sending, receiving, limits, abuse)
-- `src/http.ts`: the HTTP API · `src/smtp.ts`: inbound SMTP · `src/transport.ts`: outbound delivery
-- `src/dns.ts`: DNS records for own domains and checking them · `src/db.ts`: SQLite storage
+- `src/api.ts`: the HTTP API (web-standard Request/Response) · `src/http.ts`: serves it on Node · `src/smtp.ts`: inbound SMTP · `src/transport.ts`: outbound delivery
+- `src/dns.ts`: DNS records for own domains and checking them · `src/db.ts`: SQLite storage (`src/sql.ts` is the small SQLite interface both runtimes share)
+- `src/worker.ts`: the same service as a Cloudflare Worker, with `src/smtp-client.ts` (sending over a socket), `src/doh.ts` (DNS over HTTPS) and `src/worker-email.ts` (incoming mail from Cloudflare Email Routing)
+
+## Who can sign up
+
+Sign-ups are **invite-only by default** (`MPS_SIGNUPS=invite`). A new account (`POST /v0/accounts`) and an agent self-signup (`POST /v0/agent-signup`) both need an unused invite code in the `invite` field; each code works once. The operator makes codes with `mailpact-service admin invite [note]`, or, where there is no shell (the Cloudflare deployment), with `POST /v0/admin/invites` and the `MPS_ADMIN_SECRET`. `GET /v0/admin/invites` lists them (who used each one, never the codes). Set `MPS_SIGNUPS=open` to let anyone sign up.
 
 ## Agents can sign themselves up
 
@@ -52,7 +58,7 @@ An agent with no person at the keyboard can get its own inbox. Mailpact says eve
 Other limits: 3 agent signups naming the same person per day, the usual 5 new accounts per network per day, and each puzzle works once and only for 10 minutes. The Mailpact MCP server does all of this in one command:
 
 ```sh
-mailpact-mcp signup --service https://api.your-service.example --name scheduler --for you@example.com
+mailpact-mcp signup --service https://api.your-service.example --name scheduler --for you@example.com --invite mps_invite_...
 ```
 
 It writes a ready-to-use `mailpact.config.json`, a new signing key and the inbox token (both readable only by you).
@@ -110,6 +116,7 @@ Errors look like `{"error": {"code": "daily_limit", "message": "...", ...}}`.
 | New accounts per network (IP) per day | 5 |
 | Mail received per inbox per day | 1000 |
 | Mail from one outside sender to one inbox per day | 50 (published in the Mailpact policy as `rate_limit`) |
+| Mail to outside addresses per day, whole service | no cap (`MPS_LIMIT_OUTSIDE_SENDS_PER_DAY`; set it under your sending provider's daily allowance. Confirmation emails count but are never blocked) |
 
 **Abuse basics**
 
@@ -135,6 +142,10 @@ Errors look like `{"error": {"code": "daily_limit", "message": "...", ...}}`.
 | `MPS_RELAY_HOST`, `_PORT`, `_SECURE`, `_USER`, `_PASSWORD` | | SMTP relay for `relay` |
 | `MPS_LIMIT_SENDS_PER_INBOX_PER_DAY` etc. | see above | Any limit, named after the field in `src/config.ts` |
 | `MPS_TRUST_PROXY` | `false` | Read the client IP from `X-Forwarded-For` (only behind your own proxy) |
+| `MPS_SIGNUPS` | `invite` | `invite` (sign-ups need an invite code) or `open` |
+| `MPS_ADMIN_SECRET` | unset | 32+ characters; opens the operator routes `/v0/admin/...` (invites, DNS records, reports, suspend) |
+| `MPS_INBOUND_SECRET` | unset | 32+ characters; opens `POST /v0/inbound/raw`, where another service (such as a Cloudflare Email Worker) hands over incoming mail |
+| `MPS_CUSTOM_DOMAINS` | `on` | `off` stops accounts adding their own domains (for deployments that can only receive mail for the service domain) |
 
 `mailpact-service dns` prints the DNS records the service domain itself needs.
 
@@ -148,7 +159,7 @@ Errors look like `{"error": {"code": "daily_limit", "message": "...", ...}}`.
 | HTTPS for the API, policy and keys | Plain HTTP on localhost | A reverse proxy with a free Let's Encrypt certificate (for example Caddy) |
 | Storage | SQLite file (built into Node) | Fine for a first public test; move to Postgres when there are many users |
 
-Choosing a host, a relay, a domain and a brand are decisions for the project owner, and some cost money. None of that was done here.
+Choosing a host, a relay, a domain and a brand are decisions for the project owner, and some cost money. The $0 option that needs no server at all is in [deploy/free](deploy/free/README.md).
 
 ## Known gaps (prototype)
 

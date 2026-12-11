@@ -76,7 +76,7 @@ async function signup(): Promise<void> {
   const owner = arg("for");
   const name = arg("name");
   if (!service || !owner || !isAddrSpec(owner) || !name) {
-    out("Usage: mailpact-mcp signup --service https://api.mail.example --name scheduler --for you@example.com [--display-name \"Scheduler\"] [--config path]");
+    out("Usage: mailpact-mcp signup --service https://api.mail.example --name scheduler --for you@example.com [--display-name \"Scheduler\"] [--invite mps_invite_...] [--config path]");
     process.exitCode = 1;
     return;
   }
@@ -87,7 +87,7 @@ async function signup(): Promise<void> {
     return;
   }
   out("Solving the service's sign-up puzzle (a few seconds)...");
-  const r = await signUpWithService({ serviceUrl: service, ownerEmail: owner, localPart: name, ...(arg("display-name") ? { displayName: arg("display-name")! } : {}) });
+  const r = await signUpWithService({ serviceUrl: service, ownerEmail: owner, localPart: name, ...(arg("display-name") ? { displayName: arg("display-name")! } : {}), ...(arg("invite") ? { invite: arg("invite")! } : {}) });
   const dir = dirname(path);
   mkdirSync(join(dir, "keys"), { recursive: true, mode: 0o700 });
   writeFileSync(join(dir, "keys", "mailpact-signing-key.json"), JSON.stringify(r.privateJwk, null, 2) + "\n", { mode: 0o600 });
