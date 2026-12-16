@@ -207,6 +207,18 @@ function existingSecrets() {
  * without them. The secrets go through a temporary file that only this
  * process can read, deleted right after.
  */
+/**
+ * A new Cloudflare account has no workers.dev subdomain until someone opens
+ * the Workers page once, and deploys fail without it. Make one if missing.
+ */
+async function ensureWorkersSubdomain(accountId) {
+  const cur = await cf("GET", `/accounts/${accountId}/workers/subdomain`).catch(() => null);
+  if (cur?.subdomain) return;
+  const name = `mailpact-${createHmac("sha256", accountId).update("subdomain").digest("hex").slice(0, 8)}`;
+  await cf("PUT", `/accounts/${accountId}/workers/subdomain`, { subdomain: name });
+  console.log(`  made the account's workers.dev subdomain (${name})`);
+}
+
 function deployWorker() {
   const secrets = { MPS_INBOUND_SECRET: INBOUND_SECRET, MPS_ADMIN_SECRET: ADMIN_SECRET, ...(USE_RESEND ? { MPS_RELAY_PASSWORD: process.env.RESEND_API_KEY } : {}) };
   // The domain's DKIM key ("the service's signature stamp"). Made here, once,
@@ -330,6 +342,7 @@ async function deploy() {
   say("- Domain: active on Cloudflare");
   const resendStatus = USE_RESEND ? await setupResend(z.id) : "not used";
   console.log("Deploying the Worker...");
+  await ensureWorkersSubdomain(acct.id);
   deployWorker();
   await setupEmailRouting(z.id);
   const dnsOk = await serviceDns(z.id);

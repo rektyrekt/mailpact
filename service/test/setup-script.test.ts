@@ -23,6 +23,7 @@ const state = {
   routing: { enabled: false, catchAll: undefined as unknown },
   resend: [] as { id: string; name: string; status: string; tracking?: unknown }[],
   invites: 0,
+  subdomain: "" as string,
 };
 let n = 0;
 const id = () => `id${++n}`;
@@ -33,6 +34,10 @@ function handle(method: string, url: URL, body: any): [number, unknown] {
   // Cloudflare
   if (p === "/cf/user/tokens/verify") return ok({ status: "active" });
   if (p === "/cf/accounts") return ok([{ id: "acct1", name: "Test account" }]);
+  if (p === "/cf/accounts/acct1/workers/subdomain") {
+    if (method === "PUT") state.subdomain = body.subdomain;
+    return state.subdomain ? ok({ subdomain: state.subdomain }) : [404, { success: false, errors: [{ code: 10007, message: "no subdomain" }] }];
+  }
   if (p === "/cf/zones" && method === "GET") return ok(state.zones.filter((z) => z.name === url.searchParams.get("name")));
   if (p === "/cf/zones" && method === "POST") {
     const z = { id: id(), name: body.name, status: "pending", name_servers: ["ada.ns.cloudflare.com", "bob.ns.cloudflare.com"] };
@@ -194,6 +199,8 @@ describe("deploy script (setup.mjs)", () => {
     expect(state.zones[0]!.status).toBe("active");
     // Sending goes through Cloudflare (Resend refuses free domains), so Resend is not touched
     expect(state.resend).toHaveLength(0);
+    // A new account gets its workers.dev subdomain, which deploys need
+    expect(state.subdomain).toMatch(/^mailpact-[0-9a-f]{8}$/);
     // Worker deployed with its secrets in one step, including a new DKIM key
     const [deploy] = wranglerCalls();
     expect(deploy.args[0]).toBe("deploy");
