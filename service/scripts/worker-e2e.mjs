@@ -60,6 +60,10 @@ const dkimPublicB64 = createPublicKey(privateKey).export({ type: "spki", format:
 
 const persistTo = mkdtempSync(join(tmpdir(), "mps-worker-e2e-"));
 const vars = {
+  // The live deployment sends through Cloudflare (MPS_OUTBOUND=cloudflare), which
+  // can't run locally; this test checks the relay path with a local SMTP server.
+  MPS_OUTBOUND: "relay",
+  MPS_RELAY_USER: "resend",
   MPS_RELAY_HOST: "127.0.0.1",
   MPS_RELAY_PORT: String(relayPort),
   MPS_RELAY_SECURE: "false",
