@@ -87,7 +87,7 @@ Two kinds of secret, both shown once and stored only as hashes:
 | account | `POST /v0/domains` `{"domain"}`, `GET /v0/domains[/{d}]` | Bring your own domain: returns the DNS records to add |
 | account | `POST /v0/domains/{d}/verify`, `DELETE /v0/domains/{d}` | Check the records (marks the domain verified), remove it |
 | inbox | `POST /v0/messages`, `GET /v0/messages`, `GET /v0/messages/{id}/raw`, `POST /v0/messages/{id}/seen` | **Provider contract v0**, exactly as the MCP server's `http-api` mailbox speaks it (see [mcp-server/README.md](../mcp-server/README.md)). Send responses add `reasons` and `usage` |
-| inbox | `GET /v0/me`, `GET /v0/sent` | This inbox, its usage, and its sent mail |
+| inbox | `GET /v0/me`, `GET /v0/sent` | This inbox, its usage, the `authserv_id` the service writes in `Authentication-Results`, and its sent mail |
 | anyone | `GET /.well-known/mailpact.json` | Mailpact policy of the service domain |
 | anyone | `GET /v0/policy/{domain}/mailpact.json`, `.../mailpact-keys.json` | Policy and signing keys of any hosted domain (own domains point their `_mailpact` record here) |
 | anyone | `POST /v0/abuse` `{"address","reason","reporter"?,"message_id"?}` | Report an agent |

@@ -22,12 +22,14 @@ On top of that, Mailpact adds four layers:
 | 3. Discovery | `_mailpact` DNS record + `/.well-known/mailpact.json` | "Here is what kind of agent mail we accept." |
 | 4. Trust and safety | Signatures, human approval, loop limits | Agents only act on verified requests; people approve anything risky. |
 
+**New here?** Start with the [getting-started guide](docs/getting-started.md): watch two agents agree on a meeting in two minutes, with no account and no internet.
+
 ## What's in this repo
 
 | Folder | Contents |
 | --- | --- |
 | [`spec/`](spec/mailpact-v0.1.md) | The Mailpact v0.1 draft specification |
-| [`examples/`](examples/) | Example emails: agent to human, agent to agent, and a reply |
+| [`examples/`](examples/) | Example emails (agent to human, agent to agent, a reply) and [example agents](examples/agents/) you can run |
 | [`ns/`](ns/) | Pointer to the public vocabulary repo, [mailpact-ns](https://github.com/rektyrekt/mailpact-ns), served at `https://w3id.org/mailpact/ns/0.1` |
 | [`docs/`](docs/) | Hosting notes for the vocabulary and the future mailpact.org domain |
 | [`lib/typescript/`](lib/typescript/) | Reference library (TypeScript): compose, sign, parse and verify Mailpact email |
@@ -42,7 +44,7 @@ Mailpact reuses existing drafts instead of competing with them: the Agent-of hea
 
 ## License
 
-- **Specification and docs** (`spec/`, `docs/`, `ns/`, `examples/`): [CC BY 4.0](spec/LICENSE). Anyone may copy and build on it, with credit.
+- **Specification and docs** (`spec/`, `docs/`, `ns/`, `examples/` except the code in `examples/agents/`): [CC BY 4.0](spec/LICENSE). Anyone may copy and build on it, with credit.
 - **Code** (library, MCP server, schemas, tests): [Apache License 2.0](LICENSE), which includes a patent grant from contributors.
 
 - **Patents:** the [Royalty-Free Patent Pledge](PATENT-PLEDGE.md) promises that Mailpact's authors and contributors will never use their patents against anyone implementing it.

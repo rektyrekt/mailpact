@@ -1,0 +1,36 @@
+name: Example agents
+
+# Runs examples/agents/try-it-locally.mjs, so the getting-started guide keeps working.
+
+on:
+  push:
+    branches: [main]
+    paths: ["examples/agents/**", "lib/typescript/**", "service/**", ".github/workflows/examples.yml"]
+  pull_request:
+    paths: ["examples/agents/**", "lib/typescript/**", "service/**", ".github/workflows/examples.yml"]
+
+permissions:
+  contents: read
+
+jobs:
+  try-it:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: |
+            lib/typescript/package-lock.json
+            service/package-lock.json
+            examples/agents/package-lock.json
+      - name: Build the reference library
+        working-directory: lib/typescript
+        run: npm ci && npm run build
+      - name: Build the service
+        working-directory: service
+        run: npm ci && npm run build
+      - name: Run the example agents
+        working-directory: examples/agents
+        run: npm ci && npm run try

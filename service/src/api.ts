@@ -235,6 +235,8 @@ export function createHandler(svc: MailService): ApiHandler {
       ...inboxView(i),
       owner_email: a.owner_email,
       owner_confirmed: !svc.awaitingOwner(a),
+      // The name this service writes in Authentication-Results. Agents trust only that header.
+      authserv_id: cfg.mailHost.toLowerCase(),
       ...(svc.awaitingOwner(a) ? { send_only_to: [a.owner_email], claim_expired: svc.claimExpired(a) } : {}),
       usage: svc.usage(i),
     };
