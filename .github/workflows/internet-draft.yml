@@ -1,0 +1,37 @@
+name: Internet-Draft
+
+# Builds ietf/draft-rekt-mailpact.md into the IETF's text and HTML formats.
+# It never submits anything: the result is only downloadable from the run.
+
+on:
+  push:
+    branches: [main]
+    paths: ["ietf/**", ".github/workflows/internet-draft.yml"]
+  pull_request:
+    paths: ["ietf/**", ".github/workflows/internet-draft.yml"]
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ruby/setup-ruby@v1
+        with:
+          ruby-version: "3.3"
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install the IETF tools
+        run: |
+          gem install --no-document kramdown-rfc
+          pip install xml2rfc
+      - name: Build
+        working-directory: ietf
+        run: make
+      - uses: actions/upload-artifact@v4
+        with:
+          name: internet-draft
+          path: ietf/build/
