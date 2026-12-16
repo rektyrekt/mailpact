@@ -1,0 +1,17 @@
+{
+  "name": "mailpact-example-agents",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Small example agents that send and read Mailpact email through the agent mail service.",
+  "license": "Apache-2.0",
+  "type": "module",
+  "engines": {
+    "node": ">=22.13"
+  },
+  "scripts": {
+    "try": "node try-it-locally.mjs"
+  },
+  "dependencies": {
+    "mailpact": "file:../../lib/typescript"
+  }
+}
