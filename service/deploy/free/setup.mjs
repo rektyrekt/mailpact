@@ -169,12 +169,28 @@ async function setupEmailRouting(zoneId) {
 // package-lock.json (npm ci installs it), so every deploy uses the same one.
 function wrangler(args, { capture = false } = {}) {
   const [cmd, pre] = process.env.SETUP_TEST_WRANGLER ? [process.execPath, [process.env.SETUP_TEST_WRANGLER]] : ["npx", ["--no-install", "wrangler"]];
-  return execFileSync(cmd, [...pre, ...args, "-c", wranglerConfig], {
-    cwd: join(here, "..", ".."),
-    stdio: ["ignore", capture ? "pipe" : "inherit", capture ? "pipe" : "inherit"],
-    encoding: "utf8",
-    env: { ...process.env, CLOUDFLARE_API_TOKEN: cfToken },
-  });
+  try {
+    const out = execFileSync(cmd, [...pre, ...args, "-c", wranglerConfig], {
+      cwd: join(here, "..", ".."),
+      stdio: ["ignore", "pipe", "pipe"],
+      encoding: "utf8",
+      env: { ...process.env, CLOUDFLARE_API_TOKEN: cfToken },
+    });
+    if (!capture) process.stdout.write(out);
+    return out;
+  } catch (e) {
+    const text = `${e.stdout ?? ""}\n${e.stderr ?? ""}`;
+    if (!capture) process.stdout.write(text);
+    // Wrangler's own error lines, so the reason shows on the run's page.
+    const why = text
+      .split("\n")
+      .filter((l) => /\[ERROR\]|error|code: \d+/i.test(l))
+      .map((l) => l.replace(/\x1b\[[0-9;]*m/g, "").trim())
+      .filter(Boolean)
+      .slice(0, 6)
+      .join(" | ");
+    throw new Error(`wrangler ${args[0]} failed${why ? `: ${why}` : ""}`);
+  }
 }
 
 /** Names of the secrets the Worker already has (none if it isn't deployed yet). */
