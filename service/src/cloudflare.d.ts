@@ -20,3 +20,10 @@ declare module "cloudflare:sockets" {
     options?: { secureTransport?: "off" | "on" | "starttls"; allowHalfOpen?: boolean },
   ): { readable: ReadableStream<Uint8Array>; writable: WritableStream<Uint8Array>; close(): Promise<void>; opened: Promise<unknown> };
 }
+declare module "cloudflare:email" {
+  export class EmailMessage {
+    constructor(from: string, to: string, raw: ReadableStream | string);
+    readonly from: string;
+    readonly to: string;
+  }
+}

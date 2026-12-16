@@ -7,6 +7,7 @@
   "compatibility_date": "2026-11-01",
   "compatibility_flags": ["nodejs_compat"],
   "workers_dev": false,
+  "send_email": [{ "name": "EMAIL" }],
   "durable_objects": { "bindings": [{ "name": "SERVICE", "class_name": "MailServiceObject" }] },
   "migrations": [{ "tag": "v1", "new_sqlite_classes": ["MailServiceObject"] }],
   "observability": { "enabled": true },
@@ -15,11 +16,10 @@
     "MPS_DOMAIN": "mailpact.dpdns.org",
     "MPS_PUBLIC_URL": "https://api.mailpact.dpdns.org",
     "MPS_MAIL_HOST": "api.mailpact.dpdns.org",
-    "MPS_OUTBOUND": "relay",
-    "MPS_RELAY_HOST": "smtp.resend.com",
-    "MPS_RELAY_PORT": "465",
-    "MPS_RELAY_SECURE": "true",
-    "MPS_RELAY_USER": "resend",
+    // Outside mail goes through Cloudflare Email Sending (the EMAIL binding).
+    // Free plan: only to the account's verified destination addresses.
+    // Resend ("relay", smtp.resend.com) refuses free domains like dpdns.org.
+    "MPS_OUTBOUND": "cloudflare",
     "MPS_SIGNUPS": "invite",
     "MPS_CUSTOM_DOMAINS": "off",
     // Resend's free plan sends 100 a day; keep 10 spare for confirmation codes.

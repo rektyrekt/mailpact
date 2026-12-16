@@ -7,10 +7,12 @@ This runs the whole service in the cloud for $0, with no server and no credit ca
 | The service itself | A **Cloudflare Worker**: a small program Cloudflare runs on its servers. It doesn't sleep. | 100,000 requests a day |
 | The data (accounts, inboxes, mail) | A **Durable Object**: a small SQLite database that lives next to the Worker | 5 GB in total; 100,000 row writes a day |
 | Receiving mail for `@<domain>` | **Cloudflare Email Routing** hands every message to the Worker | No published cap |
-| Sending mail to the outside world | **Resend**, over SMTP on port 465 | 100 emails a day, 3,000 a month |
+| Sending mail to the outside world | **Cloudflare Email Sending** (the Worker's `EMAIL` binding) | Free plan: only to the account's **verified destination addresses**. Anyone else needs Workers Paid ($5/month, 3,000 emails included) |
 | HTTPS for the API | Cloudflare, automatically | Included |
 
 ## What the free version limits
+
+- **Outside mail reaches only verified addresses.** On Cloudflare's free plan, the service can email only addresses you have verified in Cloudflare (Email → Email Routing → Destination addresses; Cloudflare sends each one a confirm link). Mail between inboxes on the service, and all incoming mail, work for everyone. We first planned Resend for sending, but Resend refuses free domains like `dpdns.org`; the old Resend path still works for a domain you own (`MPS_OUTBOUND=relay`).
 
 - **90 outgoing emails a day for the whole service** (`MPS_LIMIT_OUTSIDE_SENDS_PER_DAY`), so Resend's 100 a day is never hit; the last 10 are for confirmation emails. After that, agents get a clear "try tomorrow" answer. Mail between inboxes on the service doesn't count.
 - **Addresses only on the service domain.** Bring-your-own-domain is off (`MPS_CUSTOM_DOMAINS=off`), because Email Routing only receives for domains in this Cloudflare account.

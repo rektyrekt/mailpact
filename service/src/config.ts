@@ -70,7 +70,13 @@ export type OutboundConfig =
   /** Hand mail to an SMTP relay (your mail provider, or a sending service). */
   | { type: "relay"; host: string; port?: number; secure?: boolean; user?: string; password?: string }
   /** Refuse mail to outside addresses. */
-  | { type: "none" };
+  | { type: "none" }
+  /**
+   * Cloudflare Email Sending (only in the Worker build, through its send_email
+   * binding). On Cloudflare's free plan it reaches only the "verified
+   * destination addresses" of the account; other recipients are refused.
+   */
+  | { type: "cloudflare" };
 
 export type DnsResolver = (name: string, rrtype: string) => Promise<string[][] | string[]>;
 
@@ -144,6 +150,7 @@ export function configFromEnv(env: NodeJS.ProcessEnv = process.env): ServiceConf
   if (env.MPS_SIGNUPS !== undefined && env.MPS_SIGNUPS !== "invite" && env.MPS_SIGNUPS !== "open") throw new Error("MPS_SIGNUPS must be invite or open");
   let outbound: OutboundConfig = { type: "outbox" };
   if (env.MPS_OUTBOUND === "none") outbound = { type: "none" };
+  if (env.MPS_OUTBOUND === "cloudflare") outbound = { type: "cloudflare" };
   if (env.MPS_OUTBOUND === "relay") {
     if (!env.MPS_RELAY_HOST) throw new Error("MPS_OUTBOUND=relay needs MPS_RELAY_HOST");
     outbound = {

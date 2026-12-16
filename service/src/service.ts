@@ -606,7 +606,12 @@ export class MailService {
         accepted.push(...res.accepted.map((a) => a.toLowerCase()));
         for (const r of res.rejected) {
           rejected.push(r.toLowerCase());
-          reasons[r.toLowerCase()] = this.transport.kind === "none" ? "this service does not send to outside addresses yet" : "refused by the receiving server";
+          reasons[r.toLowerCase()] =
+            this.transport.kind === "none"
+              ? "this service does not send to outside addresses yet"
+              : this.transport.kind === "cloudflare"
+                ? "this free deployment can only send to addresses the operator has verified in Cloudflare"
+                : "refused by the receiving server";
         }
       } catch (e) {
         for (const r of remote) {
