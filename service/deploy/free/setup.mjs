@@ -12,29 +12,49 @@
  * Output lines starting with "::notice" show up on the workflow run's page.
  */
 import { execFileSync } from "node:child_process";
-import { createHmac } from "node:crypto";
-import { readFileSync } from "node:fs";
+import { createHmac, generateKeyPairSync } from "node:crypto";
+import { appendFileSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const wranglerConfig = join(here, "wrangler.jsonc");
 const conf = JSON.parse(readFileSync(wranglerConfig, "utf8").replace(/^\s*\/\/.*$/gm, ""));
+// SETUP_TEST_* variables point the script at pretend services, for
+// test/setup-script.test.ts. They are never set in the real workflow.
 const DOMAIN = conf.vars.MPS_DOMAIN;
-const API_URL = conf.vars.MPS_PUBLIC_URL;
+const API_URL = process.env.SETUP_TEST_API_URL ?? conf.vars.MPS_PUBLIC_URL;
 const API_HOST = new URL(API_URL).hostname;
 const SCRIPT = conf.name;
 
-const CF = "https://api.cloudflare.com/client/v4";
+const CF = process.env.SETUP_TEST_CLOUDFLARE_API ?? "https://api.cloudflare.com/client/v4";
+const RESEND = process.env.SETUP_TEST_RESEND_API ?? "https://api.resend.com";
+const DOH = process.env.SETUP_TEST_DOH ?? "https://cloudflare-dns.com/dns-query";
+const POLL_MS = Number(process.env.SETUP_TEST_POLL_MS ?? "") || 30_000;
 const cfToken = process.env.CLOUDFLARE_API_TOKEN;
-if (!cfToken) fail("CLOUDFLARE_API_TOKEN is not set. Add it as a repository secret (see deploy/free/README.md).");
+const SECRETS_URL = "https://github.com/rektyrekt/mailpact/settings/secrets/actions";
+if (!cfToken) fail(`The CLOUDFLARE_API_TOKEN secret is missing. Add it at ${SECRETS_URL} (see service/deploy/free/README.md), then run this again.`);
 
 /** Secrets the service needs, derived from the Cloudflare token so nothing extra has to be stored. A new token means new values (the next deploy updates the Worker). */
 const derived = (label) => createHmac("sha256", cfToken).update(`mailpact-free:${label}`).digest("base64url");
 const ADMIN_SECRET = derived("admin");
 const INBOUND_SECRET = derived("inbound");
 
+/** A short report on the workflow run's page (GitHub shows it as the run's "summary"). */
+const report = [];
+function say(line = "") {
+  report.push(line);
+  console.log(line.replace(/[*`]/g, ""));
+}
+function flushReport() {
+  if (process.env.GITHUB_STEP_SUMMARY && report.length) appendFileSync(process.env.GITHUB_STEP_SUMMARY, `${report.join("\n")}\n`);
+  report.length = 0;
+}
+
 function fail(msg) {
+  say(`\n**Stopped:** ${msg}`);
+  flushReport();
   console.log(`::error::${msg}`);
   process.exit(1);
 }
@@ -61,8 +81,8 @@ async function cf(method, path, body) {
 
 async function resend(method, path, body) {
   const key = process.env.RESEND_API_KEY;
-  if (!key) fail("RESEND_API_KEY is not set. Add it as a repository secret (see deploy/free/README.md).");
-  const res = await fetch(`https://api.resend.com${path}`, {
+  if (!key) fail(`The RESEND_API_KEY secret is missing. Add it at ${SECRETS_URL} (see service/deploy/free/README.md), then run this again.`);
+  const res = await fetch(`${RESEND}${path}`, {
     method,
     headers: { authorization: `Bearer ${key}`, "content-type": "application/json" },
     ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
@@ -143,13 +163,50 @@ async function setupEmailRouting(zoneId) {
   console.log("  catch-all -> Worker");
 }
 
-function wrangler(args, input) {
-  return execFileSync("npx", ["--yes", "wrangler@4", ...args, "-c", wranglerConfig], {
+// Wrangler is Cloudflare's command-line tool. We use the version pinned in
+// package-lock.json (npm ci installs it), so every deploy uses the same one.
+function wrangler(args, { capture = false } = {}) {
+  const [cmd, pre] = process.env.SETUP_TEST_WRANGLER ? [process.execPath, [process.env.SETUP_TEST_WRANGLER]] : ["npx", ["--no-install", "wrangler"]];
+  return execFileSync(cmd, [...pre, ...args, "-c", wranglerConfig], {
     cwd: join(here, "..", ".."),
-    input,
-    stdio: [input === undefined ? "inherit" : "pipe", "inherit", "inherit"],
+    stdio: ["ignore", capture ? "pipe" : "inherit", capture ? "pipe" : "inherit"],
+    encoding: "utf8",
     env: { ...process.env, CLOUDFLARE_API_TOKEN: cfToken },
   });
+}
+
+/** Names of the secrets the Worker already has (none if it isn't deployed yet). */
+function existingSecrets() {
+  try {
+    return new Set(JSON.parse(wrangler(["secret", "list", "--format", "json"], { capture: true })).map((s) => s.name));
+  } catch {
+    return new Set();
+  }
+}
+
+/**
+ * Deploys the code and its secrets in one step, so the service never starts
+ * without them. The secrets go through a temporary file that only this
+ * process can read, deleted right after.
+ */
+function deployWorker() {
+  const secrets = { MPS_RELAY_PASSWORD: process.env.RESEND_API_KEY, MPS_INBOUND_SECRET: INBOUND_SECRET, MPS_ADMIN_SECRET: ADMIN_SECRET };
+  // The domain's DKIM key ("the service's signature stamp"). Made here, once,
+  // because making it inside the Worker takes more computing time than the
+  // free plan allows. Later deploys keep the one the Worker already has.
+  if (!existingSecrets().has("MPS_DKIM_PRIVATE_KEY")) {
+    const { privateKey } = generateKeyPairSync("rsa", { modulusLength: 2048 });
+    secrets.MPS_DKIM_PRIVATE_KEY = privateKey.export({ type: "pkcs8", format: "pem" });
+    console.log("  made the domain's DKIM key (first deploy)");
+  }
+  const dir = mkdtempSync(join(process.env.RUNNER_TEMP ?? tmpdir(), "mps-"));
+  const file = join(dir, "secrets.json");
+  try {
+    writeFileSync(file, JSON.stringify(secrets), { mode: 0o600 });
+    wrangler(["deploy", "--secrets-file", file]);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 }
 
 async function serviceDns(zoneId) {
@@ -170,28 +227,95 @@ async function serviceDns(zoneId) {
     } catch (e) {
       console.log(`  not reachable yet (${e.cause?.code ?? e.message})`);
     }
-    await sleep(10_000);
+    await sleep(POLL_MS / 3);
   }
   return false;
 }
 
+/** Checks both keys before changing anything, with a plain answer if one is wrong. */
+async function preflight() {
+  say("### Checking the keys");
+  const v = await cf("GET", "/user/tokens/verify").catch(() => null);
+  if (v && v.status !== "active") fail(`The Cloudflare token is ${v.status}. Make a new one with the link in service/deploy/free/README.md and save it at ${SECRETS_URL}.`);
+  const acct = await account().catch((e) => fail(`Cloudflare didn't accept the token (${e.message}). Make a new one with the link in the README and save it at ${SECRETS_URL}.`));
+  say(`- Cloudflare key: works (account "${acct.name}")`);
+  await resend("GET", "/domains").catch((e) => fail(`Resend didn't accept the key (${e.message}). Make a new key with **Full access** at https://resend.com/api-keys and save it at ${SECRETS_URL}.`));
+  say("- Resend key: works");
+  return acct;
+}
+
+/**
+ * After the nameservers are changed at DigitalPlat, Cloudflare checks them
+ * now and then. We ask it to check now, and wait a while, so one run of the
+ * workflow can usually finish everything.
+ */
+async function waitForActive(z) {
+  const minutes = Number(process.env.WAIT_MINUTES ?? "15") || 0;
+  const until = Date.now() + minutes * 60_000;
+  let cur = z;
+  let asked = false;
+  while (cur.status !== "active" && Date.now() < until) {
+    if (!asked) {
+      await cf("PUT", `/zones/${z.id}/activation_check`).catch(() => {});
+      asked = true;
+      console.log(`Waiting up to ${minutes} minutes for Cloudflare to see the new nameservers...`);
+    }
+    await sleep(POLL_MS);
+    cur = await cf("GET", `/zones/${z.id}`);
+  }
+  return cur;
+}
+
+/** After deploying: does it answer like the real thing, from the outside? */
+async function smokeTest() {
+  const checks = [];
+  const check = async (what, fn) => {
+    try {
+      const ok = await fn();
+      checks.push(`- ${ok ? "✅" : "❌"} ${what}`);
+      return ok;
+    } catch (e) {
+      checks.push(`- ❌ ${what} (${e.cause?.code ?? e.message})`);
+      return false;
+    }
+  };
+  const doh = async (name, type) => (await (await fetch(`${DOH}?name=${name}&type=${type}`, { headers: { accept: "application/dns-json" } })).json()).Answer ?? [];
+  await check(`API answers at ${API_URL}`, async () => (await (await fetch(`${API_URL}/`)).json()).domain === DOMAIN);
+  await check("Discovery file is published", async () => (await fetch(`${API_URL}/v0/policy/${DOMAIN}/mailpact.json`)).ok);
+  await check("Mail for the domain goes to Cloudflare (MX record)", async () => (await doh(DOMAIN, "MX")).some((a) => /mx\.cloudflare\.net/i.test(a.data)));
+  await check("DKIM key is in DNS (mps1._domainkey)", async () => (await doh(`mps1._domainkey.${DOMAIN}`, "TXT")).some((a) => /p=/.test(a.data)));
+  await check("DMARC record is in DNS", async () => (await doh(`_dmarc.${DOMAIN}`, "TXT")).some((a) => /v=DMARC1/i.test(a.data)));
+  await check("Mailpact discovery record is in DNS (_mailpact)", async () => (await doh(`_mailpact.${DOMAIN}`, "TXT")).length > 0);
+  say("\n### Live checks");
+  for (const c of checks) say(c);
+  return checks.every((c) => c.includes("✅"));
+}
+
 async function deploy() {
-  const acct = await account();
+  say(`## Deploying ${DOMAIN}`);
+  const acct = await preflight();
   process.env.CLOUDFLARE_ACCOUNT_ID = acct.id;
-  const z = await zone(acct);
+  let z = await zone(acct);
+  if (z.status !== "active") z = await waitForActive(z);
   if (z.status !== "active") {
-    notice(
-      "Next step: point the domain at Cloudflare",
-      `${DOMAIN} is added to Cloudflare but not active yet (status: ${z.status}).\nAt DigitalPlat, set the nameservers to:\n${z.name_servers.join("\n")}\nThen run this workflow again.`,
-    );
+    say("\n### Next step: point the domain at Cloudflare (on your phone)");
+    say(`Cloudflare has the domain, but it isn't active yet (status: ${z.status}). This step only you can do:`);
+    say("1. Sign in at DigitalPlat and open **mailpact.dpdns.org**.");
+    say("2. Replace the nameservers with these two:");
+    for (const ns of z.name_servers) say(`   - \`${ns}\``);
+    say("3. Run this workflow again. It waits for Cloudflare to notice (usually minutes, sometimes a few hours) and then finishes everything.");
+    notice("Next step: point the domain at Cloudflare", `At DigitalPlat, set the nameservers to:\n${z.name_servers.join("\n")}\nThen run this workflow again.`);
     return;
   }
+  say("- Domain: active on Cloudflare");
   const resendStatus = await setupResend(z.id);
   console.log("Deploying the Worker...");
-  wrangler(["deploy"]);
-  wrangler(["secret", "bulk"], JSON.stringify({ MPS_RELAY_PASSWORD: process.env.RESEND_API_KEY, MPS_INBOUND_SECRET: INBOUND_SECRET, MPS_ADMIN_SECRET: ADMIN_SECRET }));
+  deployWorker();
   await setupEmailRouting(z.id);
   const dnsOk = await serviceDns(z.id);
+  if (dnsOk) await sleep(POLL_MS / 6); // let DNS answer the new records
+  const live = await smokeTest();
+  say(live ? "\n**Everything is live.** Next: run this workflow with `invite` to make a sign-up code." : "\nSome checks failed. New DNS records can take a few minutes; run `status` in a few minutes to check again.");
   notice(
     "Deployed",
     `API: ${API_URL}\nMail: <name>@${DOMAIN}\nResend domain: ${resendStatus === "verified" ? "verified" : `${resendStatus} (verification is running; run again in a few minutes to check)`}\nService DNS records: ${dnsOk ? "set" : "NOT set yet (the API wasn't reachable); run again in a few minutes"}`,
@@ -211,7 +335,12 @@ async function invite(n = "1", note = "") {
 
 async function status() {
   const acct = await account();
-  const z = await zone(acct);
+  const found = await cf("GET", `/zones?name=${DOMAIN}`);
+  if (!found.length) {
+    notice("Status", `${DOMAIN} isn't on Cloudflare yet. Run the workflow with "deploy".`);
+    return;
+  }
+  const z = found[0];
   const lines = [`Zone ${DOMAIN}: ${z.status}${z.status !== "active" ? ` (nameservers: ${z.name_servers.join(", ")})` : ""}`];
   if (z.status === "active") {
     const er = await cf("GET", `/zones/${z.id}/email/routing`).catch(() => null);
@@ -224,9 +353,14 @@ async function status() {
   const h = await fetch(`${API_URL}/healthz`).then((r) => r.status).catch(() => "unreachable");
   lines.push(`API ${API_URL}: ${h}`);
   notice("Status", lines.join("\n"));
+  say(`## Status of ${DOMAIN}`);
+  for (const l of lines) say(`- ${l}`);
+  if (z.status === "active") await smokeTest();
 }
 
 const [cmd, ...rest] = process.argv.slice(2);
 const run = { deploy, invite, status }[cmd ?? ""];
 if (!run) fail("Usage: setup.mjs deploy | invite [n] [note] | status");
-await run(...rest).catch((e) => fail(e.message));
+await run(...rest)
+  .catch((e) => fail(e.message))
+  .finally(flushReport);

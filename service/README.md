@@ -144,6 +144,7 @@ Errors look like `{"error": {"code": "daily_limit", "message": "...", ...}}`.
 | `MPS_TRUST_PROXY` | `false` | Read the client IP from `X-Forwarded-For` (only behind your own proxy) |
 | `MPS_SIGNUPS` | `invite` | `invite` (sign-ups need an invite code) or `open` |
 | `MPS_ADMIN_SECRET` | unset | 32+ characters; opens the operator routes `/v0/admin/...` (invites, DNS records, reports, suspend) |
+| `MPS_DKIM_PRIVATE_KEY` | unset | RSA private key (PEM; `\n` allowed for line breaks) for the service domain's DKIM, used only on the first start. Unset: the service makes one |
 | `MPS_INBOUND_SECRET` | unset | 32+ characters; opens `POST /v0/inbound/raw`, where another service (such as a Cloudflare Email Worker) hands over incoming mail |
 | `MPS_CUSTOM_DOMAINS` | `on` | `off` stops accounts adding their own domains (for deployments that can only receive mail for the service domain) |
 

@@ -116,6 +116,13 @@ export interface ServiceConfig {
   signups: "invite" | "open";
   /** Secret for the operator's HTTP admin routes (/v0/admin/...). Unset: those routes are closed. */
   adminSecret?: string;
+  /**
+   * The service domain's DKIM private key (PEM), used only on the very first
+   * start, when there is no key in the database yet. Unset: the service makes
+   * one. The free Cloudflare deployment sets it, because making an RSA key
+   * takes more computing time than the free plan allows in one request.
+   */
+  dkimPrivateKey?: string;
 }
 
 export const RESERVED_LOCAL_PARTS = [
@@ -171,5 +178,6 @@ export function configFromEnv(env: NodeJS.ProcessEnv = process.env): ServiceConf
     allowCustomDomains: env.MPS_CUSTOM_DOMAINS !== "off",
     signups: env.MPS_SIGNUPS === "open" ? "open" : "invite",
     ...(env.MPS_ADMIN_SECRET ? { adminSecret: env.MPS_ADMIN_SECRET } : {}),
+    ...(env.MPS_DKIM_PRIVATE_KEY ? { dkimPrivateKey: env.MPS_DKIM_PRIVATE_KEY.replace(/\\n/g, "\n") } : {}),
   };
 }

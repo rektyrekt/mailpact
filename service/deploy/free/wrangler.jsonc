@@ -24,8 +24,9 @@
     "MPS_CUSTOM_DOMAINS": "off",
     // Resend's free plan sends 100 a day; keep 10 spare for confirmation codes.
     "MPS_LIMIT_OUTSIDE_SENDS_PER_DAY": "90",
-    // Durable Object rows hold at most 2 MB, so keep messages well under that.
-    "MPS_LIMIT_MAX_MESSAGE_BYTES": "1500000",
+    // 256 KB. Bigger messages take more computing time than the free plan's
+    // 10 ms per request (measured with `npm run cpu-budget`: about 20 ms per MB).
+    "MPS_LIMIT_MAX_MESSAGE_BYTES": "262144",
     "MPS_LIMIT_SIGNUPS_PER_IP_PER_DAY": "5"
   },
   "routes": [{ "pattern": "api.mailpact.dpdns.org", "custom_domain": true }]

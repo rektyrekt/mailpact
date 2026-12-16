@@ -16,7 +16,7 @@ import {
 } from "mailpact";
 import type { DnsResolver, ServiceConfig } from "./config.js";
 import { type Account, type Domain, type Inbox, Store } from "./db.js";
-import { type DnsRecordToAdd, type RecordCheck, checkRecords, generateDkimKey, keysUrl, recordsFor, serviceResolver } from "./dns.js";
+import { type DnsRecordToAdd, type RecordCheck, checkRecords, dkimKeyFromPem, generateDkimKey, keysUrl, recordsFor, serviceResolver } from "./dns.js";
 import type { OutboundTransport } from "./transport.js";
 import { createHash, createHmac, randomBytes } from "node:crypto";
 import { ApiError, isEmail, newCode, newId, newSecret, nextReset, sameSecret, sha256, utcDay, validDomain, validLocalPart } from "./util.js";
@@ -108,7 +108,7 @@ export class MailService {
   private ensureServiceDomain(): void {
     const name = this.cfg.serviceDomain;
     if (!this.store.domain(name)) {
-      const k = generateDkimKey();
+      const k = this.cfg.dkimPrivateKey ? dkimKeyFromPem(this.cfg.dkimPrivateKey) : generateDkimKey();
       this.store.insertDomain({
         name,
         account_id: null,

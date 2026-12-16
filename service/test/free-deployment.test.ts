@@ -4,13 +4,17 @@
  * mail, and invite-only sign-ups.
  */
 import { afterEach, describe, expect, it } from "vitest";
-import { recordsFor } from "../src/dns.js";
+import { generateKeyPairSync, createPublicKey } from "node:crypto";
+import { configFromEnv } from "../src/config.js";
+import { dkimKeyFromPem, recordsFor } from "../src/dns.js";
 import { account, agentMessage, type Harness, harness, inbox, send } from "./helpers.js";
 
 const SECRET = "s".repeat(40);
 let h: Harness;
 afterEach(async () => {
-  await h?.stop();
+  const running = h;
+  h = undefined as unknown as Harness; // so a test that starts no service doesn't stop the last one twice
+  await running?.stop();
 });
 
 function plainMail(from: string, to: string, subject: string, text: string): string {
@@ -145,5 +149,22 @@ describe("invite-only sign-ups", () => {
     h = await harness({}, { signups: "invite" });
     expect((await h.api("POST", "/v0/admin/invites", { key: "a".repeat(40), body: {} })).status).toBe(404);
     expect(h.svc.createInvite()).toMatch(/^mps_invite_/);
+  });
+});
+
+describe("DKIM key given from outside", () => {
+  it("uses MPS_DKIM_PRIVATE_KEY on the first start instead of making one", async () => {
+    const { privateKey } = generateKeyPairSync("rsa", { modulusLength: 2048 });
+    const pem = privateKey.export({ type: "pkcs8", format: "pem" }).toString();
+    const pub = createPublicKey(privateKey).export({ type: "spki", format: "der" }).toString("base64");
+    // Secrets stored on one line keep working: "\n" turns back into line breaks.
+    expect(configFromEnv({ MPS_DKIM_PRIVATE_KEY: pem.replace(/\n/g, "\\n") }).dkimPrivateKey).toBe(pem);
+    h = await harness({}, { dkimPrivateKey: pem });
+    expect(h.svc.store.domain("agents.test")!.dkim_public_b64).toBe(pub);
+  });
+
+  it("refuses a key that isn't RSA", () => {
+    const { privateKey } = generateKeyPairSync("ed25519");
+    expect(() => dkimKeyFromPem(privateKey.export({ type: "pkcs8", format: "pem" }).toString())).toThrow(/RSA/);
   });
 });
