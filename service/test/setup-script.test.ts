@@ -23,6 +23,7 @@ const state = {
   routing: { enabled: false, catchAll: undefined as unknown },
   resend: [] as { id: string; name: string; status: string; tracking?: unknown }[],
   invites: 0,
+  subdomain: "" as string,
 };
 let n = 0;
 const id = () => `id${++n}`;
@@ -33,6 +34,10 @@ function handle(method: string, url: URL, body: any): [number, unknown] {
   // Cloudflare
   if (p === "/cf/user/tokens/verify") return ok({ status: "active" });
   if (p === "/cf/accounts") return ok([{ id: "acct1", name: "Test account" }]);
+  if (p === "/cf/accounts/acct1/workers/subdomain") {
+    if (method === "PUT") state.subdomain = body.subdomain;
+    return state.subdomain ? ok({ subdomain: state.subdomain }) : [404, { success: false, errors: [{ code: 10007, message: "no subdomain" }] }];
+  }
   if (p === "/cf/zones" && method === "GET") return ok(state.zones.filter((z) => z.name === url.searchParams.get("name")));
   if (p === "/cf/zones" && method === "POST") {
     const z = { id: id(), name: body.name, status: "pending", name_servers: ["ada.ns.cloudflare.com", "bob.ns.cloudflare.com"] };
@@ -172,9 +177,9 @@ const wranglerCalls = () => (existsSync(join(dir, "wrangler.log")) ? readFileSyn
 
 describe("deploy script (setup.mjs)", () => {
   it("stops with a clear message when a key is missing", async () => {
-    const r = await setup(["deploy"], { RESEND_API_KEY: "" });
+    const r = await setup(["deploy"], { CLOUDFLARE_API_TOKEN: "" });
     expect(r.code).toBe(1);
-    expect(r.summary).toMatch(/RESEND_API_KEY secret is missing/);
+    expect(r.out).toMatch(/CLOUDFLARE_API_TOKEN/);
     expect(state.zones).toHaveLength(0);
   });
 
@@ -192,16 +197,15 @@ describe("deploy script (setup.mjs)", () => {
     const r = await setup(["deploy"], { WAIT_MINUTES: "1" });
     expect(r.code, r.out).toBe(0);
     expect(state.zones[0]!.status).toBe("active");
-    // Resend: domain added, tracking off, its DKIM and SPF records in DNS
-    expect(state.resend[0]).toMatchObject({ name: DOMAIN, tracking: { open_tracking: false, click_tracking: false } });
-    expect(state.dns.some((d) => d.name === `resend._domainkey.${DOMAIN}`)).toBe(true);
-    expect(state.dns.filter((d) => d.name === `send.${DOMAIN}`)).toHaveLength(2);
-    // Worker deployed with all four secrets in one step, including a new DKIM key
+    // Sending goes through Cloudflare (Resend refuses free domains), so Resend is not touched
+    expect(state.resend).toHaveLength(0);
+    // A new account gets its workers.dev subdomain, which deploys need
+    expect(state.subdomain).toMatch(/^mailpact-[0-9a-f]{8}$/);
+    // Worker deployed with its secrets in one step, including a new DKIM key
     const [deploy] = wranglerCalls();
     expect(deploy.args[0]).toBe("deploy");
-    expect(Object.keys(deploy.secrets).sort()).toEqual(["MPS_ADMIN_SECRET", "MPS_DKIM_PRIVATE_KEY", "MPS_INBOUND_SECRET", "MPS_RELAY_PASSWORD"]);
+    expect(Object.keys(deploy.secrets).sort()).toEqual(["MPS_ADMIN_SECRET", "MPS_DKIM_PRIVATE_KEY", "MPS_INBOUND_SECRET"]);
     expect(deploy.secrets.MPS_DKIM_PRIVATE_KEY).toMatch(/BEGIN PRIVATE KEY/);
-    expect(deploy.secrets.MPS_RELAY_PASSWORD).toBe("re_test");
     // Receiving: Email Routing on, all addresses to the Worker
     expect(state.routing.catchAll).toMatchObject({ enabled: true, actions: [{ type: "worker", value: ["mailpact-service"] }] });
     // Our records: DKIM, DMARC, discovery; Cloudflare's MX stays the only MX

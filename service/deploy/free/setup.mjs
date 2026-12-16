@@ -24,6 +24,8 @@ const conf = JSON.parse(readFileSync(wranglerConfig, "utf8").replace(/^\s*\/\/.*
 // SETUP_TEST_* variables point the script at pretend services, for
 // test/setup-script.test.ts. They are never set in the real workflow.
 const DOMAIN = conf.vars.MPS_DOMAIN;
+/** Resend is used only when the Worker sends through it (MPS_OUTBOUND=relay). */
+const USE_RESEND = conf.vars.MPS_OUTBOUND === "relay";
 const API_URL = process.env.SETUP_TEST_API_URL ?? conf.vars.MPS_PUBLIC_URL;
 const API_HOST = new URL(API_URL).hostname;
 const SCRIPT = conf.name;
@@ -34,10 +36,9 @@ const DOH = process.env.SETUP_TEST_DOH ?? "https://cloudflare-dns.com/dns-query"
 const POLL_MS = Number(process.env.SETUP_TEST_POLL_MS ?? "") || 30_000;
 const cfToken = process.env.CLOUDFLARE_API_TOKEN;
 const SECRETS_URL = "https://github.com/rektyrekt/mailpact/settings/secrets/actions";
-if (!cfToken) fail(`The CLOUDFLARE_API_TOKEN secret is missing. Add it at ${SECRETS_URL} (see service/deploy/free/README.md), then run this again.`);
 
 /** Secrets the service needs, derived from the Cloudflare token so nothing extra has to be stored. A new token means new values (the next deploy updates the Worker). */
-const derived = (label) => createHmac("sha256", cfToken).update(`mailpact-free:${label}`).digest("base64url");
+const derived = (label) => createHmac("sha256", cfToken ?? "").update(`mailpact-free:${label}`).digest("base64url");
 const ADMIN_SECRET = derived("admin");
 const INBOUND_SECRET = derived("inbound");
 
@@ -58,6 +59,7 @@ function fail(msg) {
   console.log(`::error::${msg}`);
   process.exit(1);
 }
+if (!cfToken) fail(`The CLOUDFLARE_API_TOKEN secret is missing. Add it at ${SECRETS_URL} (see service/deploy/free/README.md), then run this again.`);
 function notice(title, msg) {
   console.log(`::notice title=${title}::${msg.replace(/\n/g, "%0A")}`);
 }
@@ -167,12 +169,28 @@ async function setupEmailRouting(zoneId) {
 // package-lock.json (npm ci installs it), so every deploy uses the same one.
 function wrangler(args, { capture = false } = {}) {
   const [cmd, pre] = process.env.SETUP_TEST_WRANGLER ? [process.execPath, [process.env.SETUP_TEST_WRANGLER]] : ["npx", ["--no-install", "wrangler"]];
-  return execFileSync(cmd, [...pre, ...args, "-c", wranglerConfig], {
-    cwd: join(here, "..", ".."),
-    stdio: ["ignore", capture ? "pipe" : "inherit", capture ? "pipe" : "inherit"],
-    encoding: "utf8",
-    env: { ...process.env, CLOUDFLARE_API_TOKEN: cfToken },
-  });
+  try {
+    const out = execFileSync(cmd, [...pre, ...args, "-c", wranglerConfig], {
+      cwd: join(here, "..", ".."),
+      stdio: ["ignore", "pipe", "pipe"],
+      encoding: "utf8",
+      env: { ...process.env, CLOUDFLARE_API_TOKEN: cfToken },
+    });
+    if (!capture) process.stdout.write(out);
+    return out;
+  } catch (e) {
+    const text = `${e.stdout ?? ""}\n${e.stderr ?? ""}`;
+    if (!capture) process.stdout.write(text);
+    // Wrangler's own error lines, so the reason shows on the run's page.
+    const why = text
+      .split("\n")
+      .filter((l) => /\[ERROR\]|error|code: \d+/i.test(l))
+      .map((l) => l.replace(/\x1b\[[0-9;]*m/g, "").trim())
+      .filter(Boolean)
+      .slice(0, 6)
+      .join(" | ");
+    throw new Error(`wrangler ${args[0]} failed${why ? `: ${why}` : ""}`);
+  }
 }
 
 /** Names of the secrets the Worker already has (none if it isn't deployed yet). */
@@ -189,8 +207,20 @@ function existingSecrets() {
  * without them. The secrets go through a temporary file that only this
  * process can read, deleted right after.
  */
+/**
+ * A new Cloudflare account has no workers.dev subdomain until someone opens
+ * the Workers page once, and deploys fail without it. Make one if missing.
+ */
+async function ensureWorkersSubdomain(accountId) {
+  const cur = await cf("GET", `/accounts/${accountId}/workers/subdomain`).catch(() => null);
+  if (cur?.subdomain) return;
+  const name = `mailpact-${createHmac("sha256", accountId).update("subdomain").digest("hex").slice(0, 8)}`;
+  await cf("PUT", `/accounts/${accountId}/workers/subdomain`, { subdomain: name });
+  console.log(`  made the account's workers.dev subdomain (${name})`);
+}
+
 function deployWorker() {
-  const secrets = { MPS_RELAY_PASSWORD: process.env.RESEND_API_KEY, MPS_INBOUND_SECRET: INBOUND_SECRET, MPS_ADMIN_SECRET: ADMIN_SECRET };
+  const secrets = { MPS_INBOUND_SECRET: INBOUND_SECRET, MPS_ADMIN_SECRET: ADMIN_SECRET, ...(USE_RESEND ? { MPS_RELAY_PASSWORD: process.env.RESEND_API_KEY } : {}) };
   // The domain's DKIM key ("the service's signature stamp"). Made here, once,
   // because making it inside the Worker takes more computing time than the
   // free plan allows. Later deploys keep the one the Worker already has.
@@ -239,8 +269,10 @@ async function preflight() {
   if (v && v.status !== "active") fail(`The Cloudflare token is ${v.status}. Make a new one with the link in service/deploy/free/README.md and save it at ${SECRETS_URL}.`);
   const acct = await account().catch((e) => fail(`Cloudflare didn't accept the token (${e.message}). Make a new one with the link in the README and save it at ${SECRETS_URL}.`));
   say(`- Cloudflare key: works (account "${acct.name}")`);
-  await resend("GET", "/domains").catch((e) => fail(`Resend didn't accept the key (${e.message}). Make a new key with **Full access** at https://resend.com/api-keys and save it at ${SECRETS_URL}.`));
-  say("- Resend key: works");
+  if (USE_RESEND) {
+    await resend("GET", "/domains").catch((e) => fail(`Resend didn't accept the key (${e.message}). Make a new key with **Full access** at https://resend.com/api-keys and save it at ${SECRETS_URL}.`));
+    say("- Resend key: works");
+  } else say("- Sending: Cloudflare Email Sending (no Resend key needed)");
   return acct;
 }
 
@@ -308,8 +340,9 @@ async function deploy() {
     return;
   }
   say("- Domain: active on Cloudflare");
-  const resendStatus = await setupResend(z.id);
+  const resendStatus = USE_RESEND ? await setupResend(z.id) : "not used";
   console.log("Deploying the Worker...");
+  await ensureWorkersSubdomain(acct.id);
   deployWorker();
   await setupEmailRouting(z.id);
   const dnsOk = await serviceDns(z.id);
@@ -318,7 +351,7 @@ async function deploy() {
   say(live ? "\n**Everything is live.** Next: run this workflow with `invite` to make a sign-up code." : "\nSome checks failed. New DNS records can take a few minutes; run `status` in a few minutes to check again.");
   notice(
     "Deployed",
-    `API: ${API_URL}\nMail: <name>@${DOMAIN}\nResend domain: ${resendStatus === "verified" ? "verified" : `${resendStatus} (verification is running; run again in a few minutes to check)`}\nService DNS records: ${dnsOk ? "set" : "NOT set yet (the API wasn't reachable); run again in a few minutes"}`,
+    `API: ${API_URL}\nMail: <name>@${DOMAIN}\nResend domain: ${resendStatus === "verified" || resendStatus === "not used" ? resendStatus : `${resendStatus} (verification is running; run again in a few minutes to check)`}\nService DNS records: ${dnsOk ? "set" : "NOT set yet (the API wasn't reachable); run again in a few minutes"}`,
   );
 }
 
@@ -346,7 +379,7 @@ async function status() {
     const er = await cf("GET", `/zones/${z.id}/email/routing`).catch(() => null);
     lines.push(`Email Routing: ${er?.enabled ? "on" : "off"}`);
   }
-  if (process.env.RESEND_API_KEY) {
+  if (USE_RESEND && process.env.RESEND_API_KEY) {
     const d = (await resend("GET", "/domains")).data.find((x) => x.name === DOMAIN);
     lines.push(`Resend domain: ${d ? d.status : "not added"}`);
   }

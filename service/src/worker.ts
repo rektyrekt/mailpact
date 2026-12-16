@@ -12,6 +12,7 @@
 import "./worker-crypto.js";
 import { DurableObject, type DurableObjectState } from "cloudflare:workers";
 import { connect } from "cloudflare:sockets";
+import { EmailMessage } from "cloudflare:email";
 import { type ApiHandler, createHandler } from "./api.js";
 import { configFromEnv } from "./config.js";
 import { Store } from "./db.js";
@@ -22,7 +23,13 @@ import type { Row, SqlDb, SqlValue } from "./sql.js";
 import type { OutboundTransport } from "./transport.js";
 import { handleEmail, type IncomingEmail } from "./worker-email.js";
 
+interface SendEmail {
+  send(message: EmailMessage): Promise<unknown>;
+}
+
 interface Env {
+  /** Cloudflare Email Sending (send_email binding), for MPS_OUTBOUND=cloudflare. */
+  EMAIL?: SendEmail;
   SERVICE: { idFromName(name: string): unknown; get(id: unknown): { fetch(req: Request): Promise<Response> } };
   [key: string]: unknown;
 }
@@ -65,6 +72,32 @@ const noOutside: OutboundTransport = {
   },
 };
 
+/**
+ * Outside mail through Cloudflare Email Sending. The message goes as is (our
+ * DKIM signature stays valid), one recipient at a time. A recipient Cloudflare
+ * won't send to (on the free plan: anyone who isn't a verified destination
+ * address of the account) is reported as rejected, not as an error.
+ */
+export class CloudflareEmailTransport implements OutboundTransport {
+  readonly kind = "cloudflare";
+  constructor(private readonly binding: SendEmail) {}
+  async deliver(raw: Uint8Array, from: string, to: string[]) {
+    const text = new TextDecoder("latin1").decode(raw);
+    const accepted: string[] = [];
+    const rejected: string[] = [];
+    for (const r of to) {
+      try {
+        await this.binding.send(new EmailMessage(from, r, text));
+        accepted.push(r);
+      } catch (e) {
+        console.log(`Cloudflare Email Sending refused ${r}: ${(e as { code?: string }).code ?? ""} ${(e as Error).message}`);
+        rejected.push(r);
+      }
+    }
+    return { accepted, rejected };
+  }
+}
+
 export class MailServiceObject extends DurableObject<Env> {
   private readonly handle: ApiHandler;
   constructor(ctx: DurableObjectState, env: Env) {
@@ -81,7 +114,9 @@ export class MailServiceObject extends DurableObject<Env> {
             ehloName: cfg.mailHost,
             connect: (hostname, port) => connect({ hostname, port }, { secureTransport: out.secure ? "on" : "off" }),
           })
-        : noOutside;
+        : out.type === "cloudflare" && env.EMAIL
+          ? new CloudflareEmailTransport(env.EMAIL)
+          : noOutside;
     const svc = new MailService(cfg, { store: new Store(new DurableSql(ctx.storage.sql)), transport });
     this.handle = createHandler(svc);
   }
