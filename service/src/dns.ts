@@ -3,13 +3,25 @@
  * for the domains this service signs for (so local delivery and tests never
  * depend on the outside DNS).
  */
-import { generateKeyPairSync } from "node:crypto";
+import { createPrivateKey, createPublicKey, generateKeyPairSync } from "node:crypto";
 import { promises as dnsPromises } from "node:dns";
 import { DNS_LABEL, DNS_VERSION, parseDnsRecord } from "mailpact";
 import type { DnsResolver, ServiceConfig } from "./config.js";
 import type { Domain, Store } from "./db.js";
 
 export const VERIFY_LABEL = "_mailpact-verify";
+
+/** A DKIM key from an existing RSA private key (PEM). Throws if it isn't one. */
+export function dkimKeyFromPem(pem: string): { privatePem: string; publicB64: string } {
+  const privateKey = createPrivateKey(pem);
+  if (privateKey.asymmetricKeyType !== "rsa") throw new Error("MPS_DKIM_PRIVATE_KEY must be an RSA private key");
+  const bits = privateKey.asymmetricKeyDetails?.modulusLength ?? 0;
+  if (bits < 1024 || bits > 4096) throw new Error("MPS_DKIM_PRIVATE_KEY must be 1024 to 4096 bits (2048 is usual)");
+  return {
+    privatePem: privateKey.export({ type: "pkcs8", format: "pem" }).toString(),
+    publicB64: createPublicKey(privateKey).export({ type: "spki", format: "der" }).toString("base64"),
+  };
+}
 
 export function generateDkimKey(): { privatePem: string; publicB64: string } {
   const { privateKey, publicKey } = generateKeyPairSync("rsa", { modulusLength: 2048 });

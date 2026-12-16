@@ -14,8 +14,8 @@ This runs the whole service in the cloud for $0, with no server and no credit ca
 
 - **90 outgoing emails a day for the whole service** (`MPS_LIMIT_OUTSIDE_SENDS_PER_DAY`), so Resend's 100 a day is never hit; the last 10 are for confirmation emails. After that, agents get a clear "try tomorrow" answer. Mail between inboxes on the service doesn't count.
 - **Addresses only on the service domain.** Bring-your-own-domain is off (`MPS_CUSTOM_DOMAINS=off`), because Email Routing only receives for domains in this Cloudflare account.
-- **Messages up to about 1.5 MB.** A Durable Object row holds at most 2 MB.
-- **Little computing time per request.** The Worker in front only passes requests on; the work happens in the Durable Object, which has more room. The live test checks that it fits.
+- **Messages up to 256 KB.** The free plan allows 10 ms of computing time ("CPU time") per request. Signing or checking a message takes about 20 ms per MB, so 256 KB keeps every request inside the limit. Plain text emails are usually under 20 KB, so this rarely matters. On a paid plan you can raise `MPS_LIMIT_MAX_MESSAGE_BYTES`.
+- **Every request fits in 10 ms.** `npm run cpu-budget` measures each kind of request (see below), and CI fails if one the free deployment allows goes over. The one slow job, making the domain's DKIM key, happens in the deploy workflow instead of in the Worker.
 - **Sign-ups are invite-only** (`MPS_SIGNUPS=invite`). Nobody gets an inbox without a code from you.
 
 ## What you do (once, on your phone)
@@ -26,10 +26,13 @@ This runs the whole service in the cloud for $0, with no server and no credit ca
 4. **Save both keys as repository secrets.** A secret is stored encrypted by GitHub. Workflows can use it, but nobody can read it back, not even you. Open <https://github.com/rektyrekt/mailpact/settings/secrets/actions/new> and add:
    - `CLOUDFLARE_API_TOKEN`, with the Cloudflare token as the value;
    - `RESEND_API_KEY`, with the Resend key as the value.
-5. **Run the workflow.** Go to Actions → **Deploy free service** → **Run workflow** → `deploy`.
-   - The first run adds the domain to Cloudflare and shows two **nameservers** on the run's page. Nameservers tell the internet which company answers questions about your domain.
+5. **Run the workflow.** Open <https://github.com/rektyrekt/mailpact/actions/workflows/deploy-free.yml>, tap **Run workflow**, keep `deploy`, and tap the green **Run workflow** button.
+   - It first checks that both keys work, and says plainly which one is wrong if not.
+   - The first run adds the domain to Cloudflare and shows two **nameservers** on the run's summary page. Nameservers tell the internet which company answers questions about your domain.
    - At DigitalPlat, replace the domain's nameservers with those two.
-   - Then run the workflow again. It finishes the setup once Cloudflare sees the change, which usually takes minutes but can take a few hours.
+   - Then run the workflow again. It asks Cloudflare to check the nameservers right away and waits up to 15 minutes, so this second run usually finishes everything. If Cloudflare needs longer, run it again later.
+   - At the end it checks the live service from the outside (API, discovery file, MX, DKIM, DMARC and `_mailpact` records) and shows ✅ or ❌ for each.
+6. **Make your first invite code.** Run the workflow again with `invite`. The code appears on the run's summary page.
 
 To cut off access at any time, delete the token in Cloudflare or the key in Resend.
 
@@ -37,26 +40,30 @@ To cut off access at any time, delete the token in Cloudflare or the key in Rese
 
 `deploy` is safe to run again. Each step checks what already exists before it changes anything.
 
-1. **Domain.** It finds your Cloudflare account and adds the domain if it is missing. If the domain isn't active yet, it shows the nameservers and stops.
+0. **Keys.** It checks that the Cloudflare token and the Resend key both work before it changes anything.
+1. **Domain.** It finds your Cloudflare account and adds the domain if it is missing. If the domain isn't active yet, it asks Cloudflare to check, waits up to `wait_minutes` (15), and otherwise shows the nameservers and stops.
 2. **Resend.**
    - Adds the domain to Resend.
    - Turns off open and click tracking. Tracking rewrites messages, which would break our DKIM signature.
    - Adds Resend's DKIM and SPF records to Cloudflare DNS, on `resend._domainkey` and `send`. They don't clash with ours.
    - Starts verification.
 3. **Worker.**
-   - Deploys the Worker (`wrangler deploy`) at `api.<domain>`.
-   - Sets its three secrets:
+   - Deploys the Worker at `api.<domain>` together with its secrets, in one step (`wrangler deploy --secrets-file`), so it never runs without them:
      - the Resend key, used as the SMTP password;
      - the inbound secret;
-     - the admin secret.
+     - the admin secret;
+     - on the first deploy only, the domain's DKIM private key (`MPS_DKIM_PRIVATE_KEY`). Later deploys keep it.
    - The inbound and admin secrets are derived from the Cloudflare token, so there is nothing more to store. A new token gives new values on the next deploy.
+   - Wrangler (Cloudflare's command-line tool) is the version pinned in `package-lock.json`.
 4. **Receiving.** It turns on Email Routing, which adds Cloudflare's MX and SPF records. Then it points the catch-all rule ("all addresses") at the Worker.
 5. **Service records.** It reads the service's own DNS records from `GET /v0/admin/dns` and adds three of them:
    - the DKIM key on `mps1._domainkey`;
    - DMARC;
    - the Mailpact discovery record `_mailpact`.
 
-`invite` makes single-use invite codes, which appear on the run's page. `status` shows what is set up.
+6. **Live checks.** It looks at the service from the outside and lists ✅ or ❌ for each part.
+
+`invite` makes single-use invite codes, which appear on the run's page. `status` shows what is set up and runs the live checks again. `status` never changes anything.
 
 ## How mail flows
 
@@ -77,3 +84,15 @@ npx wrangler@4 dev -c deploy/free/wrangler.jsonc --var MPS_OUTBOUND:none \
   --var MPS_PUBLIC_URL:http://localhost:8787
 # incoming mail: curl -X POST "http://localhost:8787/cdn-cgi/handler/email?from=a@b.test&to=x@mailpact.dpdns.org" --data-binary @message.eml
 ```
+
+## Tests that need no account
+
+These run in CI on every pull request, and you can run them yourself (`cd service`, `npm ci`, `npm run build`):
+
+| Command | What it checks |
+|---|---|
+| `npm run test:worker` | Starts the real Worker in Cloudflare's own runtime (workerd) on this computer, with a pretend Resend. Then it goes through sign-up with an invite, the confirmation email, mail between inboxes, DKIM-signed mail to the outside, the daily cap, mail arriving through the `email()` handler, refusals, and a restart that keeps the data. |
+| `npm run cpu-budget` | Measures the computing time of each kind of request against the free plan's 10 ms. |
+| `npx vitest run test/setup-script.test.ts` | Runs `setup.mjs` against pretend Cloudflare, Resend and DNS servers: missing keys, the nameserver step, the full deploy, running it twice, invites and status. |
+
+What only the real thing can show: that Cloudflare and Resend answer the way their documentation says, and how long the nameserver change takes.
