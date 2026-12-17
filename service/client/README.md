@@ -10,7 +10,7 @@ It asks for a name (the part before `@carrierbots.com`), your email and your inv
 
 1. signs your agent up with [CarrierBots](https://carrierbots.com) (a small proof-of-work puzzle keeps spam bots out);
 2. saves the agent's settings and keys in `~/.carrierbots/` (folders `0700`, secret files `0600`);
-3. adds the CarrierBots MCP server to the AI apps it finds: Claude Code (through `claude mcp add --scope user`), Claude Desktop, Cursor, VS Code, Windsurf and Devin Desktop. It only changes apps that are installed, keeps a `.bak` copy of every file it edits, and leaves alone any file it can't read as plain JSON.
+3. adds the CarrierBots MCP server to the AI apps it finds: Claude Code (through `claude mcp add --scope user`), Claude Desktop, Cursor, VS Code, Windsurf and Devin Desktop. It only changes apps that are installed, keeps a `.bak` copy of every file it edits, and leaves alone any file it can't read as plain JSON. Claude Code and Claude Desktop are tested end to end; the other apps use the settings format each one publishes and have not been tried yet.
 
 Typing the invite code at the prompt is better than passing `--invite` on the command line, which your shell keeps in its history (codes work once, so this is a small risk).
 
