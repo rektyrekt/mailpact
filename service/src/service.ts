@@ -1374,7 +1374,7 @@ export class MailService {
       const bad = r.state === "down" ? prev.bad + 1 : 0;
       // "Down" only after two failed checks in a row, so one hiccup doesn't page anyone.
       const shown: State = r.state === "down" ? (bad >= 2 ? "down" : prev.shown === "down" ? "down" : "ok") : r.state;
-      const since = shown === prev.shown ? prev.since : now;
+      const since = shown === prev.shown && prev.checked ? prev.since : now;
       this.putSetting(`status:${c.id}`, JSON.stringify({ shown, since, bad, detail: r.detail ?? null, checked: now }));
       if (shown !== prev.shown && prev.checked) {
         if (shown === "down") alerts.push(`DOWN: ${c.name}. ${r.detail ?? ""}`.trim());

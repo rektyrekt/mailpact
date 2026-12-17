@@ -223,6 +223,7 @@ describe("status page and alerts", () => {
     expect(j.status).toBe("operational");
     expect(j.components.map((c: { id: string }) => c.id)).toEqual(["api", "sending", "website"]);
     expect(j.components[0].uptime_percent).toBe(100);
+    expect(j.components[0].since).toBe("2026-12-09T12:00:00.000Z");
     expect(JSON.stringify(j)).not.toMatch(/owner@|op@/);
     const page = await fetch(`${h!.base}/status`);
     expect(page.headers.get("content-security-policy")).toMatch(/default-src 'none'; style-src 'self'/);
