@@ -318,6 +318,14 @@ export function registerWebRoutes(svc: MailService): (req: Request, ip: string, 
     const { account, inbox } = ownInbox(c);
     return inboxCard(account, svc.ownerResume(account, inbox.id));
   });
+  on("DELETE", "/web/inboxes/:id", (c) => {
+    const { account, inbox } = ownInbox(c);
+    // An inbox we paused stays until we've looked at it, so its mail can be checked.
+    if (inbox.status === "paused" && inbox.pause_reason !== OWNER_PAUSE)
+      throw new ApiError(403, "inbox_paused", `We paused this inbox. Write to abuse@${cfg.serviceDomain} and we'll delete it after we've looked.`);
+    svc.deleteInbox(account, inbox.id);
+    return { deleted: true };
+  });
   on("PUT", "/web/inboxes/:id/settings", async (c) => {
     const { account, inbox } = ownInbox(c);
     return inboxCard(account, svc.setInboxOptions(account, inbox.id, await c.body()));

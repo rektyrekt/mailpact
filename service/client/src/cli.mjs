@@ -22,6 +22,7 @@ const HELP = `CarrierBots: an email address for your AI agent.
   ${CMD} list      Show the agents set up on this computer
   ${CMD} pending   Show emails waiting for your OK
   ${CMD} approve ID / deny ID   Let a held email go out, or refuse it
+  ${CMD} unstop ADDRESS         Let your agent email someone it was told to stop emailing
 
 Setup options:
   --name NAME          the part before @carrierbots.com
@@ -155,6 +156,19 @@ async function approvals(cmd, f, env) {
   }
   const { StateStore, loadConfig } = await import("mailpact-mcp");
   const store = new StateStore(loadConfig(path).stateDir);
+  if (cmd === "unstop") {
+    const address = f._[1];
+    if (!address) {
+      out(`Usage: ${CMD} unstop ADDRESS`);
+      process.exitCode = 1;
+      return;
+    }
+    return out(
+      store.remove(address)
+        ? `${address} is off your agent's stop list. If they replied STOP themselves, the service still won't send to them.`
+        : `${address} wasn't on your agent's stop list.`,
+    );
+  }
   if (cmd === "pending") {
     const waiting = store.approvals().filter((a) => a.status === "pending");
     if (!waiting.length) return out("Nothing is waiting for your OK.");
@@ -194,6 +208,7 @@ export async function main(argv, env = process.env, io) {
     case "pending":
     case "approve":
     case "deny":
+    case "unstop":
       return approvals(cmd, f, env);
     case "apps":
       return reportApps(addToClients({ home: homedir(), env, only: typeof f.only === "string" ? f.only.split(",") : undefined }));

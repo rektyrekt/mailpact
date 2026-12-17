@@ -100,3 +100,5 @@ input[type=email]:focus{border-color:var(--blue);outline:none}
 .kv code{font-family:ui-monospace,"SF Mono",Menlo,Consolas,monospace;font-size:13px;background:var(--tint);padding:6px 8px;border-radius:6px;overflow-wrap:anywhere}
 .btn.small{min-height:34px;padding:0 12px;font-size:13px}
 .chip.verified{background:light-dark(#e3f6ea,#123824)}
+.danger{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;margin-top:12px;padding:12px 14px;border:1px solid light-dark(#f2c4c4,#5a2a2a);border-radius:12px}
+.danger div{display:grid;gap:2px}.danger span{font-size:.9em;opacity:.8}
