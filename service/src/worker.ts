@@ -17,7 +17,7 @@ import { type ApiHandler, createHandler } from "./api.js";
 import { configFromEnv } from "./config.js";
 import { Store } from "./db.js";
 import { dohResolver } from "./doh.js";
-import { MailService } from "./service.js";
+import { type CheckResult, type ComponentId, MailService } from "./service.js";
 import { SocketSmtpTransport } from "./smtp-client.js";
 import type { Row, SqlDb, SqlValue } from "./sql.js";
 import type { OutboundTransport } from "./transport.js";
@@ -32,12 +32,18 @@ interface SendEmail {
 interface Env {
   /** Cloudflare Email Sending (send_email binding), for MPS_OUTBOUND=cloudflare. */
   EMAIL?: SendEmail;
-  SERVICE: { idFromName(name: string): unknown; get(id: unknown): { fetch(req: Request): Promise<Response> } };
+  SERVICE: { idFromName(name: string): unknown; get(id: unknown): ServiceStub };
   /** Requests per minute from one network, for everything. */
   RATE_LIMIT?: RateLimit;
   /** A much lower limit for sign-ups, abuse reports and claim pages, which can make the service send mail. */
   SIGNUP_LIMIT?: RateLimit;
   [key: string]: unknown;
+}
+
+interface ServiceStub {
+  fetch(req: Request): Promise<Response>;
+  /** The cron's checks, run inside the object (RPC). */
+  cron(external: Partial<Record<ComponentId, CheckResult>>): Promise<unknown>;
 }
 
 /** The Durable Object's SQLite, shaped like node:sqlite's DatabaseSync. */
@@ -124,11 +130,82 @@ export class MailServiceObject extends DurableObject<Env> {
           ? new CloudflareEmailTransport(env.EMAIL)
           : noOutside;
     const svc = new MailService(cfg, { store: new Store(new DurableSql(ctx.storage.sql)), transport });
+    // Webhook calls happen in the object's alarm, never while answering a request.
+    svc.onWebhookDue = (at) => {
+      ctx.waitUntil(
+        (async () => {
+          const cur = await ctx.storage.getAlarm();
+          if (cur === null || cur > at) await ctx.storage.setAlarm(at);
+        })(),
+      );
+    };
+    this.svc = svc;
     this.handle = createHandler(svc);
   }
+  private readonly svc: MailService;
 
   async fetch(req: Request): Promise<Response> {
     return this.handle(req, { ip: req.headers.get("cf-connecting-ip") ?? "unknown" });
+  }
+
+  /** Every few minutes, from the Worker's cron: status checks, alerts, the daily usage email. */
+  async cron(external: Partial<Record<ComponentId, CheckResult>>): Promise<{ status: string }> {
+    const v = await this.svc.runChecks(external);
+    // A missed alarm (for example after a deploy) is picked up here.
+    const next = this.svc.store.nextDeliveryAt();
+    if (next !== undefined && (await this.ctx.storage.getAlarm()) === null) await this.ctx.storage.setAlarm(Math.max(next, Date.now()));
+    return { status: v.status };
+  }
+
+  /** Deliver due webhook events, then sleep until the next one is due. */
+  async alarm(): Promise<void> {
+    const next = await this.svc.deliverWebhooks();
+    if (next !== undefined) await this.ctx.storage.setAlarm(Math.max(next, Date.now() + 1000));
+  }
+}
+
+/** Is the public website up? (The status page's "Website" line.) */
+async function checkSite(url: string | undefined): Promise<CheckResult | undefined> {
+  if (!url) return undefined;
+  try {
+    const res = await fetch(url, { redirect: "manual", signal: AbortSignal.timeout(10_000), headers: { "user-agent": "CarrierBots-Status/1" } });
+    await res.body?.cancel().catch(() => {});
+    return res.status >= 200 && res.status < 400 ? { state: "ok" } : { state: "down", detail: `The website answered with an error (${res.status}).` };
+  } catch {
+    return { state: "down", detail: "The website did not answer." };
+  }
+}
+
+/**
+ * The Durable Object didn't answer the cron: the API is down for everyone.
+ * Tell the operator directly through the Email Sending binding, at most once
+ * an hour (on the run in the first five minutes of the hour), since there is
+ * nowhere to remember that we already did.
+ */
+async function alertDirectly(env: Env, vars: Record<string, string>, err: unknown, at: number): Promise<void> {
+  const to = vars.MPS_OPERATOR_EMAIL;
+  const domain = vars.MPS_DOMAIN;
+  if (!env.EMAIL || !to || !domain || new Date(at).getUTCMinutes() >= 5) return;
+  const name = vars.MPS_NAME ?? "Mail service";
+  const raw = [
+    `From: ${name} <noreply@${domain}>`,
+    `To: <${to}>`,
+    `Subject: ${name}: the API is down`,
+    `Date: ${new Date(at).toUTCString().replace("GMT", "+0000")}`,
+    `Message-ID: <alert-${at}@${domain}>`,
+    "Auto-Submitted: auto-generated",
+    "MIME-Version: 1.0",
+    "Content-Type: text/plain; charset=utf-8",
+    "",
+    `The automatic check could not reach the service's database (Durable Object).`,
+    `Error: ${String((err as Error)?.message ?? err).slice(0, 300)}`,
+    "",
+    "You'll get this at most once an hour while it lasts.",
+  ].join("\r\n");
+  try {
+    await env.EMAIL.send(new EmailMessage(`noreply@${domain}`, to, raw));
+  } catch (e) {
+    console.error(`Could not send the downtime alert: ${(e as Error).message}`);
   }
 }
 
@@ -139,6 +216,16 @@ function service(env: Env) {
 export default {
   async fetch(req: Request, env: Env): Promise<Response> {
     return (await gate(req, env)) ?? service(env).fetch(req);
+  },
+  async scheduled(controller: { scheduledTime: number }, env: Env): Promise<void> {
+    const vars = stringVars(env);
+    const website = await checkSite(vars.MPS_SITE_URL);
+    try {
+      await service(env).cron(website ? { website } : {});
+    } catch (e) {
+      console.error(`Status check failed: ${(e as Error).message}`);
+      await alertDirectly(env, vars, e, controller.scheduledTime);
+    }
   },
   async email(message: IncomingEmail, env: Env): Promise<void> {
     const vars = stringVars(env);

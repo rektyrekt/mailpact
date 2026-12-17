@@ -10,7 +10,12 @@ declare module "cloudflare:workers" {
     readonly rowsWritten: number;
   }
   export interface DurableObjectState {
-    storage: { sql: { exec(query: string, ...bindings: unknown[]): SqlCursor } };
+    storage: {
+      sql: { exec(query: string, ...bindings: unknown[]): SqlCursor };
+      getAlarm(): Promise<number | null>;
+      setAlarm(at: number | Date): Promise<void>;
+    };
+    waitUntil(p: Promise<unknown>): void;
     blockConcurrencyWhile<T>(fn: () => Promise<T>): Promise<T>;
   }
 }

@@ -164,7 +164,65 @@ CREATE TABLE IF NOT EXISTS abuse_reports (
   reporter_ip TEXT,
   created_at INTEGER NOT NULL
 );
+CREATE TABLE IF NOT EXISTS webhooks (
+  inbox_id TEXT PRIMARY KEY,
+  url TEXT NOT NULL,
+  secret TEXT NOT NULL,
+  status TEXT NOT NULL,
+  disabled_reason TEXT,
+  failures INTEGER NOT NULL DEFAULT 0,
+  last_attempt_at INTEGER,
+  last_result TEXT,
+  created_at INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS webhook_deliveries (
+  id TEXT PRIMARY KEY,
+  inbox_id TEXT NOT NULL,
+  payload TEXT NOT NULL,
+  attempts INTEGER NOT NULL DEFAULT 0,
+  next_at INTEGER NOT NULL,
+  created_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS webhook_deliveries_due ON webhook_deliveries (next_at);
 `;
+
+export interface Webhook {
+  inbox_id: string;
+  url: string;
+  secret: string;
+  status: "active" | "disabled";
+  disabled_reason: string | null;
+  /** Failed attempts in a row. */
+  failures: number;
+  last_attempt_at: number | null;
+  /** "ok 200", "http 500", "timeout", ... */
+  last_result: string | null;
+  created_at: number;
+}
+
+export interface WebhookDelivery {
+  id: string;
+  inbox_id: string;
+  payload: string;
+  attempts: number;
+  next_at: number;
+  created_at: number;
+}
+
+function toWebhook(r: Row | undefined): Webhook | undefined {
+  if (!r) return undefined;
+  return {
+    inbox_id: r.inbox_id as string,
+    url: r.url as string,
+    secret: r.secret as string,
+    status: r.status as "active" | "disabled",
+    disabled_reason: (r.disabled_reason as string | null) ?? null,
+    failures: Number(r.failures),
+    last_attempt_at: r.last_attempt_at === null || r.last_attempt_at === undefined ? null : Number(r.last_attempt_at),
+    last_result: (r.last_result as string | null) ?? null,
+    created_at: Number(r.created_at),
+  };
+}
 
 
 function toInbox(r: Row | undefined): Inbox | undefined {
@@ -511,5 +569,93 @@ export class Store {
   }
   reports(): Row[] {
     return this.db.prepare("SELECT * FROM abuse_reports ORDER BY created_at DESC").all() as Row[];
+  }
+
+  // Webhooks -------------------------------------------------------------------
+  /** Set (or replace) an inbox's webhook. A new address starts fresh: active, no failures, no queued events. */
+  setWebhook(inboxId: string, url: string, secret: string, at: number): void {
+    this.db
+      .prepare(
+        `INSERT INTO webhooks (inbox_id, url, secret, status, failures, created_at) VALUES (?,?,?,'active',0,?)
+         ON CONFLICT (inbox_id) DO UPDATE SET url = excluded.url, secret = excluded.secret, status = 'active', disabled_reason = NULL, failures = 0, last_attempt_at = NULL, last_result = NULL, created_at = excluded.created_at`,
+      )
+      .run(inboxId, url, secret, at);
+    this.db.prepare("DELETE FROM webhook_deliveries WHERE inbox_id = ?").run(inboxId);
+  }
+  webhook(inboxId: string): Webhook | undefined {
+    return toWebhook(this.db.prepare("SELECT * FROM webhooks WHERE inbox_id = ?").get(inboxId) as Row | undefined);
+  }
+  deleteWebhook(inboxId: string): boolean {
+    this.db.prepare("DELETE FROM webhook_deliveries WHERE inbox_id = ?").run(inboxId);
+    return Number(this.db.prepare("DELETE FROM webhooks WHERE inbox_id = ?").run(inboxId).changes) > 0;
+  }
+  webhookResult(inboxId: string, ok: boolean, result: string, at: number): void {
+    this.db
+      .prepare("UPDATE webhooks SET failures = CASE WHEN ? THEN 0 ELSE failures + 1 END, last_attempt_at = ?, last_result = ? WHERE inbox_id = ?")
+      .run(ok ? 1 : 0, at, result, inboxId);
+  }
+  disableWebhook(inboxId: string, reason: string): void {
+    this.db.prepare("UPDATE webhooks SET status = 'disabled', disabled_reason = ? WHERE inbox_id = ?").run(reason, inboxId);
+    this.db.prepare("DELETE FROM webhook_deliveries WHERE inbox_id = ?").run(inboxId);
+  }
+  queueDelivery(d: WebhookDelivery): void {
+    this.db.prepare("INSERT INTO webhook_deliveries (id, inbox_id, payload, attempts, next_at, created_at) VALUES (?,?,?,?,?,?)").run(d.id, d.inbox_id, d.payload, d.attempts, d.next_at, d.created_at);
+  }
+  pendingDeliveries(inboxId: string): number {
+    return Number((this.db.prepare("SELECT COUNT(*) AS n FROM webhook_deliveries WHERE inbox_id = ?").get(inboxId) as Row).n);
+  }
+  dueDeliveries(now: number, limit: number): WebhookDelivery[] {
+    return (this.db.prepare("SELECT * FROM webhook_deliveries WHERE next_at <= ? ORDER BY next_at LIMIT ?").all(now, limit) as Row[]).map((r) => ({
+      id: r.id as string,
+      inbox_id: r.inbox_id as string,
+      payload: r.payload as string,
+      attempts: Number(r.attempts),
+      next_at: Number(r.next_at),
+      created_at: Number(r.created_at),
+    }));
+  }
+  nextDeliveryAt(): number | undefined {
+    const r = this.db.prepare("SELECT MIN(next_at) AS t FROM webhook_deliveries").get() as Row | undefined;
+    return r?.t === null || r?.t === undefined ? undefined : Number(r.t);
+  }
+  retryDelivery(id: string, attempts: number, nextAt: number): void {
+    this.db.prepare("UPDATE webhook_deliveries SET attempts = ?, next_at = ? WHERE id = ?").run(attempts, nextAt, id);
+  }
+  removeDelivery(id: string): void {
+    this.db.prepare("DELETE FROM webhook_deliveries WHERE id = ?").run(id);
+  }
+
+  // Operator usage view ---------------------------------------------------------
+  /** Numbers for the operator's usage report (no personal data). */
+  stats(sinceDay: number, sinceWeek: number) {
+    const one = (sql: string, ...p: (string | number)[]) => Number((this.db.prepare(sql).get(...p) as Row).n);
+    const groups = (sql: string) => Object.fromEntries((this.db.prepare(sql).all() as Row[]).map((r) => [r.k as string, Number(r.n)]));
+    return {
+      accounts: {
+        total: one("SELECT COUNT(*) AS n FROM accounts WHERE id != 'acct_system'"),
+        new_24h: one("SELECT COUNT(*) AS n FROM accounts WHERE id != 'acct_system' AND created_at >= ?", sinceDay),
+        new_7d: one("SELECT COUNT(*) AS n FROM accounts WHERE id != 'acct_system' AND created_at >= ?", sinceWeek),
+        by_status: groups("SELECT status AS k, COUNT(*) AS n FROM accounts WHERE id != 'acct_system' GROUP BY status"),
+        by_origin: groups("SELECT origin AS k, COUNT(*) AS n FROM accounts WHERE id != 'acct_system' GROUP BY origin"),
+      },
+      inboxes: {
+        by_status: groups("SELECT status AS k, COUNT(*) AS n FROM inboxes WHERE account_id != 'acct_system' GROUP BY status"),
+        new_24h: one("SELECT COUNT(*) AS n FROM inboxes WHERE account_id != 'acct_system' AND created_at >= ?", sinceDay),
+      },
+      domains: groups("SELECT status AS k, COUNT(*) AS n FROM domains WHERE account_id IS NOT NULL GROUP BY status"),
+      webhooks: groups("SELECT status AS k, COUNT(*) AS n FROM webhooks GROUP BY status"),
+      webhook_queue: one("SELECT COUNT(*) AS n FROM webhook_deliveries"),
+      reports: { total: one("SELECT COUNT(*) AS n FROM abuse_reports"), last_7d: one("SELECT COUNT(*) AS n FROM abuse_reports WHERE created_at >= ?", sinceWeek) },
+    };
+  }
+  /** Sum of one day's counters whose subject starts with a prefix (e.g. "send:" = all inboxes' sends). */
+  usageByPrefix(prefix: string, day: string): number {
+    return Number((this.db.prepare("SELECT COALESCE(SUM(count), 0) AS n FROM usage WHERE day = ? AND substr(subject, 1, ?) = ?").get(day, prefix.length, prefix) as Row).n);
+  }
+  pausedInboxes(): { address: string; reason: string | null }[] {
+    return (this.db.prepare("SELECT address, pause_reason FROM inboxes WHERE status = 'paused' ORDER BY created_at DESC LIMIT 20").all() as Row[]).map((r) => ({
+      address: r.address as string,
+      reason: (r.pause_reason as string | null) ?? null,
+    }));
   }
 }

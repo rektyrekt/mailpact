@@ -9,9 +9,9 @@ on:
   workflow_dispatch:
     inputs:
       action:
-        description: "deploy = set up and deploy, invite = email invite codes to OPERATOR_EMAIL, revoke-invites = cancel unused codes, status = check"
+        description: "deploy = set up and deploy, invite = email invite codes to OPERATOR_EMAIL, revoke-invites = cancel unused codes, usage = email the usage report to OPERATOR_EMAIL, status = check"
         type: choice
-        options: [deploy, invite, revoke-invites, status]
+        options: [deploy, invite, revoke-invites, usage, status]
         default: deploy
       count:
         description: "How many invite codes (invite only)"

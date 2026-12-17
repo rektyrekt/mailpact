@@ -46,7 +46,18 @@
     // 2 GB in all (5 GB is included), 50 MB per inbox, mail kept 30 days.
     "MPS_LIMIT_MAX_STORED_BYTES": "2147483648",
     "MPS_LIMIT_MAX_STORED_BYTES_PER_INBOX": "52428800",
-    "MPS_LIMIT_RETENTION_DAYS": "30"
+    "MPS_LIMIT_RETENTION_DAYS": "30",
+    // Webhook calls (first tries and retries), all inboxes together, per day.
+    "MPS_LIMIT_WEBHOOK_ATTEMPTS_PER_DAY": "10000",
+    // Public status page (served by this Worker) and the website it checks.
+    "MPS_STATUS_HOST": "status.carrierbots.com",
+    "MPS_SITE_URL": "https://carrierbots.com/"
   },
-  "routes": [{ "pattern": "api.carrierbots.com", "custom_domain": true }]
+  // Status checks every 5 minutes; downtime alerts and the daily usage email
+  // go to the MPS_OPERATOR_EMAIL secret.
+  "triggers": { "crons": ["*/5 * * * *"] },
+  "routes": [
+    { "pattern": "api.carrierbots.com", "custom_domain": true },
+    { "pattern": "status.carrierbots.com", "custom_domain": true }
+  ]
 }

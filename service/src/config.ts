@@ -68,12 +68,27 @@ export interface Limits {
   waitlistPerIpPerDay: number;
   /** Most people the waitlist holds at once (a storage cap). */
   waitlistMax: number;
+  /** Webhook calls (first tries and retries) the whole service may make per UTC day (0 = no cap). Past it, calls wait for the next day. */
+  webhookAttemptsPerDay: number;
+  /** Webhook calls for one inbox per UTC day, so one inbox can't use up the service-wide cap. */
+  webhookAttemptsPerInboxPerDay: number;
+  /** Test events (POST .../webhook/test) per inbox per UTC day. */
+  webhookTestsPerInboxPerDay: number;
+  /** Events waiting to be delivered to one inbox's webhook. Past it, new events are dropped (the mail itself is kept). */
+  webhookPendingPerInbox: number;
+  /** Mail to the operator (downtime alerts, the daily usage report) per UTC day. */
+  operatorMailsPerDay: number;
 }
 
 export const DEFAULT_LIMITS: Limits = {
   waitlistPerDay: 500,
   waitlistPerIpPerDay: 20,
   waitlistMax: 50_000,
+  webhookAttemptsPerDay: 0,
+  webhookAttemptsPerInboxPerDay: 500,
+  webhookTestsPerInboxPerDay: 10,
+  webhookPendingPerInbox: 200,
+  operatorMailsPerDay: 12,
   sendsPerInboxPerDay: 100,
   sendsPerAccountPerDay: 300,
   sendsPerInboxPerDayUnverified: 10,
@@ -170,6 +185,14 @@ export interface ServiceConfig {
    * takes more computing time than the free plan allows in one request.
    */
   dkimPrivateKey?: string;
+  /** Where downtime alerts and the daily usage report go (the operator's own email). Unset: none are sent. */
+  operatorEmail?: string;
+  /** Email the operator a usage report once a day (at 12:00 UTC), when operatorEmail is set. */
+  dailyUsageEmail: boolean;
+  /** Host name of the public status page (e.g. status.carrierbots.com). The page is also at /status on the API. */
+  statusHost?: string;
+  /** Public website the status page checks (e.g. https://carrierbots.com/). */
+  siteUrl?: string;
 }
 
 export const RESERVED_LOCAL_PARTS = [
@@ -230,6 +253,10 @@ export function configFromEnv(env: NodeJS.ProcessEnv = process.env): ServiceConf
       .split(",")
       .map((o) => o.trim().replace(/\/+$/, ""))
       .filter((o) => /^https:\/\/[a-z0-9.-]+$/.test(o) || /^http:\/\/localhost(:\d+)?$/.test(o)),
+    ...(env.MPS_OPERATOR_EMAIL && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(env.MPS_OPERATOR_EMAIL.trim()) ? { operatorEmail: env.MPS_OPERATOR_EMAIL.trim() } : {}),
+    dailyUsageEmail: env.MPS_USAGE_EMAIL !== "off",
+    ...(env.MPS_STATUS_HOST ? { statusHost: env.MPS_STATUS_HOST.toLowerCase() } : {}),
+    ...(env.MPS_SITE_URL && /^https?:\/\//.test(env.MPS_SITE_URL) ? { siteUrl: env.MPS_SITE_URL } : {}),
     ...(env.MPS_DKIM_PRIVATE_KEY ? { dkimPrivateKey: env.MPS_DKIM_PRIVATE_KEY.replace(/\\n/g, "\n") } : {}),
   };
 }
