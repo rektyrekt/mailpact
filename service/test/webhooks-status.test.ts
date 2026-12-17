@@ -65,7 +65,7 @@ describe("webhook addresses", () => {
   });
 
   it("knows private network addresses", () => {
-    for (const ip of ["10.1.2.3", "127.0.0.1", "169.254.169.254", "172.16.0.1", "192.168.1.1", "100.64.0.1", "0.0.0.0", "::1", "fd00::1", "fe80::1", "::ffff:10.0.0.1"]) expect(isPrivateIp(ip), ip).toBe(true);
+    for (const ip of ["10.1.2.3", "127.0.0.1", "169.254.169.254", "172.16.0.1", "192.168.1.1", "100.64.0.1", "0.0.0.0", "::1", "fd00::1", "fe80::1", "::ffff:10.0.0.1", "::ffff:7f00:1", "::7f00:1", "2002:a00:1::1", "2001:0:4136:e378::1", "64:ff9b::a00:1"]) expect(isPrivateIp(ip), ip).toBe(true);
     for (const ip of ["93.184.216.34", "1.1.1.1", "2606:4700::1111"]) expect(isPrivateIp(ip), ip).toBe(false);
   });
 
@@ -178,6 +178,30 @@ describe("webhooks", () => {
     const next = await h!.svc.deliverWebhooks(web.fn);
     expect(web.calls).toHaveLength(1);
     expect(next).toBe(Date.parse("2026-12-10T00:00:00Z"));
+  });
+
+  it("caps calls per inbox per day, and test events per day", async () => {
+    const { ib } = await setup({ webhookAttemptsPerInboxPerDay: 2, webhookTestsPerInboxPerDay: 3 });
+    await h!.api("PUT", "/v0/me/webhook", { key: ib.token, body: { url: "https://hooks.example.com/mail" } });
+    for (let i = 0; i < 3; i++) expect((await h!.api("POST", "/v0/me/webhook/test", { key: ib.token })).status).toBe(202);
+    expect((await h!.api("POST", "/v0/me/webhook/test", { key: ib.token })).json.error.code).toBe("test_limit");
+    const web = fakeFetch();
+    const next = await h!.svc.deliverWebhooks(web.fn);
+    expect(web.calls).toHaveLength(2);
+    expect(next).toBe(Date.parse("2026-12-10T00:00:00Z"));
+  });
+
+  it("looks each host up once per round", async () => {
+    const { ib } = await setup();
+    await h!.api("PUT", "/v0/me/webhook", { key: ib.token, body: { url: "https://hooks.example.com/mail" } });
+    for (let i = 0; i < 5; i++) await h!.svc.receive(plain(ib.address, i), { ip: "", helo: "", mailFrom: `s${i}@people.test`, rcpts: [ib.address] });
+    const before = h!.dns.lookups;
+    const web = fakeFetch();
+    await h!.svc.deliverWebhooks(web.fn);
+    const lookups = h!.dns.lookups - before;
+    expect(web.calls).toHaveLength(5);
+    expect(lookups).toBeGreaterThan(0);
+    expect(lookups).toBeLessThanOrEqual(2);
   });
 
   it("only the owner or the inbox itself can see or change a webhook, and deleting the inbox removes it", async () => {

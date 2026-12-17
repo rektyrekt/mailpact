@@ -28,7 +28,9 @@ export class FakeDns {
   txt = new Map<string, string[]>();
   mx = new Map<string, string[]>();
   a = new Map<string, string[]>();
+  lookups = 0;
   resolver: DnsResolver = async (name, rr) => {
+    this.lookups++;
     const n = name.toLowerCase();
     if ((rr === "A" || rr === "AAAA") && this.a.has(n)) {
       const ips = this.a.get(n)!.filter((ip) => (rr === "A") === !ip.includes(":"));

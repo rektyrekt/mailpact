@@ -56,7 +56,13 @@ export function isPrivateIp(ip: string): boolean {
   if (s === "::" || s === "::1") return true;
   const mapped = /^::ffff:(\d+\.\d+\.\d+\.\d+)$/.exec(s);
   if (mapped) return isPrivateIp(mapped[1]!);
+  // ::/8 (IPv4-compatible and IPv4-mapped in hex form, like ::ffff:7f00:1) and anything starting "::".
+  if (s.startsWith("::")) return true;
   const first = parseInt(s.split(":")[0] || "0", 16);
+  const second = parseInt(s.split(":")[1] || "0", 16);
+  if (first < 0x100) return true; // ::/8
+  if (first === 0x2002) return true; // 6to4: can carry a private IPv4 address
+  if (first === 0x2001 && second === 0) return true; // Teredo 2001:0::/32
   return (
     (first & 0xfe00) === 0xfc00 || // unique local fc00::/7
     (first & 0xffc0) === 0xfe80 || // link-local fe80::/10

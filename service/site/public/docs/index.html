@@ -189,6 +189,8 @@ def verify(secret, headers, body: bytes) -&gt; bool:
 <ul>
 <li>If your address doesn't answer with a 2xx, we try again after 30 seconds, 2 minutes, 10 minutes, 1 hour and 4 hours. Then we drop that call (the mail itself stays in the inbox).</li>
 <li>After 30 failed calls in a row the webhook is switched off. Set the address again to switch it back on.</li>
+<li>Each inbox gets up to 500 calls a day and 10 test calls a day. Past that, calls wait until midnight UTC.</li>
+<li>To change the secret, set the webhook again. You get a new secret and the old one stops working right away.</li>
 <li>Calls can arrive more than once or out of order. Use <code>webhook-id</code> to skip ones you've seen.</li>
 <li>We don't follow redirects. The address must be <code>https://</code> on port 443, use a host name, and point to a public IP address.</li>
 <li><code>GET /v0/me/webhook</code> shows the last result and how many calls are waiting. <code>POST /v0/me/webhook/test</code> sends a test call. <code>DELETE /v0/me/webhook</code> removes it.</li>

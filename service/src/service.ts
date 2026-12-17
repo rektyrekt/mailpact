@@ -1027,6 +1027,8 @@ export class MailService {
     const w = this.store.webhook(inbox.id);
     if (!w) throw new ApiError(404, "no_webhook", "This inbox has no webhook. Set one first.");
     if (w.status !== "active") throw new ApiError(409, "webhook_disabled", `This webhook is switched off (${w.disabled_reason ?? "disabled"}). Set the address again to switch it back on.`);
+    if (this.store.addUsage(`webhook-test:${inbox.id}`, utcDay(this.now())) > this.cfg.limits.webhookTestsPerInboxPerDay)
+      throw new ApiError(429, "test_limit", `At most ${this.cfg.limits.webhookTestsPerInboxPerDay} test events per inbox per day. Limits reset at midnight UTC.`, { resets_at: nextReset(this.now()) });
     return { queued: this.queueWebhook(inbox, "webhook.test", { note: "This is a test event. If you can read it, your webhook works." }) };
   }
 
@@ -1034,8 +1036,10 @@ export class MailService {
    * Deliver the webhook events that are due (called by the alarm or timer).
    * Returns when the next one is due, if any.
    */
-  async deliverWebhooks(fetchFn: typeof fetch = fetch, batch = 20): Promise<number | undefined> {
+  async deliverWebhooks(fetchFn: typeof fetch = fetch, batch = 12): Promise<number | undefined> {
     const L = this.cfg.limits;
+    // Each host is looked up once per round (keeps a round well under the Worker's subrequest limit).
+    const hostChecks = new Map<string, Promise<void>>();
     for (const d of this.store.dueDeliveries(this.now(), batch)) {
       const w = this.store.webhook(d.inbox_id);
       const inbox = this.store.inbox(d.inbox_id);
@@ -1050,8 +1054,14 @@ export class MailService {
         for (const x of this.store.dueDeliveries(this.now(), 10_000)) this.store.retryDelivery(x.id, x.attempts, tomorrow);
         break;
       }
+      if (this.store.usage(`webhook-attempts:${d.inbox_id}`, day) >= L.webhookAttemptsPerInboxPerDay) {
+        // This inbox used its share today: its events wait until tomorrow.
+        this.store.retryDelivery(d.id, d.attempts, Date.parse(nextReset(this.now())));
+        continue;
+      }
       this.store.addUsage("webhook-attempts", day);
-      const result = await this.callWebhook(w.url, w.secret, d.id, d.payload, fetchFn);
+      this.store.addUsage(`webhook-attempts:${d.inbox_id}`, day);
+      const result = await this.callWebhook(w.url, w.secret, d.id, d.payload, fetchFn, hostChecks);
       const at = this.now();
       this.store.webhookResult(w.inbox_id, result.ok, result.detail, at);
       if (result.ok) {
@@ -1070,10 +1080,12 @@ export class MailService {
     return this.store.nextDeliveryAt();
   }
 
-  private async callWebhook(url: string, secret: string, id: string, body: string, fetchFn: typeof fetch): Promise<{ ok: boolean; detail: string }> {
+  private async callWebhook(url: string, secret: string, id: string, body: string, fetchFn: typeof fetch, hostChecks: Map<string, Promise<void>>): Promise<{ ok: boolean; detail: string }> {
     try {
-      // Look the host up again each time: its DNS may have changed since it was saved.
-      await checkWebhookHost(new URL(url).hostname, this.resolver);
+      // Look the host up again each round: its DNS may have changed since it was saved.
+      const host = new URL(url).hostname;
+      if (!hostChecks.has(host)) hostChecks.set(host, checkWebhookHost(host, this.resolver));
+      await hostChecks.get(host);
     } catch (e) {
       return { ok: false, detail: (e as Error).message };
     }

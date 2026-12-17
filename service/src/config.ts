@@ -70,6 +70,10 @@ export interface Limits {
   waitlistMax: number;
   /** Webhook calls (first tries and retries) the whole service may make per UTC day (0 = no cap). Past it, calls wait for the next day. */
   webhookAttemptsPerDay: number;
+  /** Webhook calls for one inbox per UTC day, so one inbox can't use up the service-wide cap. */
+  webhookAttemptsPerInboxPerDay: number;
+  /** Test events (POST .../webhook/test) per inbox per UTC day. */
+  webhookTestsPerInboxPerDay: number;
   /** Events waiting to be delivered to one inbox's webhook. Past it, new events are dropped (the mail itself is kept). */
   webhookPendingPerInbox: number;
   /** Mail to the operator (downtime alerts, the daily usage report) per UTC day. */
@@ -81,6 +85,8 @@ export const DEFAULT_LIMITS: Limits = {
   waitlistPerIpPerDay: 20,
   waitlistMax: 50_000,
   webhookAttemptsPerDay: 0,
+  webhookAttemptsPerInboxPerDay: 500,
+  webhookTestsPerInboxPerDay: 10,
   webhookPendingPerInbox: 200,
   operatorMailsPerDay: 12,
   sendsPerInboxPerDay: 100,

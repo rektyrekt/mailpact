@@ -115,6 +115,11 @@ itself. Calls are signed as [Standard Webhooks](https://www.standardwebhooks.com
   addresses when it is set and again before every call. Redirects are not followed; 10 s timeout.
 - Caps: 200 waiting events per inbox (`MPS_LIMIT_WEBHOOK_PENDING_PER_INBOX`) and an optional
   service-wide cap on calls per day (`MPS_LIMIT_WEBHOOK_ATTEMPTS_PER_DAY`).
+- Per inbox: 500 calls a day (`MPS_LIMIT_WEBHOOK_ATTEMPTS_PER_INBOX_PER_DAY`) so one inbox can't use up
+  the service-wide cap, and 10 test events a day (`MPS_LIMIT_WEBHOOK_TESTS_PER_INBOX_PER_DAY`).
+- The signing secret is stored in plain text in the database, because the service needs it to sign
+  each call (unlike API keys and tokens, which are stored only as hashes). To rotate it, `PUT` the
+  webhook again: that makes a new secret, and the old one stops working at once.
 - Calls happen outside the request that stored the mail: a Durable Object alarm on Cloudflare, a
   timer on Node.
 
