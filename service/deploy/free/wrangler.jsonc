@@ -26,7 +26,7 @@
     // Workers Free: only to the account's verified destination addresses;
     // Workers Paid ($5/month) with the domain onboarded for Email Sending: anyone.
     "MPS_OUTBOUND": "cloudflare",
-    "MPS_SIGNUPS": "invite",
+    "MPS_SIGNUPS": "open",
     // Web pages allowed to send the "Get an invite" waitlist form (service/site).
     "MPS_SITE_ORIGINS": "https://carrierbots.com,https://www.carrierbots.com",
     "MPS_CUSTOM_DOMAINS": "off",

@@ -18,7 +18,8 @@ This runs the whole service in the cloud for $0, with no server and no credit ca
 - **Addresses only on the service domain.** Bring-your-own-domain is off (`MPS_CUSTOM_DOMAINS=off`), because Email Routing only receives for domains in this Cloudflare account.
 - **Messages up to 256 KB.** The free plan allows 10 ms of computing time ("CPU time") per request. Signing or checking a message takes about 20 ms per MB, so 256 KB keeps every request inside the limit. Plain text emails are usually under 20 KB, so this rarely matters. On a paid plan you can raise `MPS_LIMIT_MAX_MESSAGE_BYTES`.
 - **Every request fits in 10 ms.** `npm run cpu-budget` measures each kind of request (see below), and CI fails if one the free deployment allows goes over. The one slow job, making the domain's DKIM key, happens in the deploy workflow instead of in the Worker.
-- **Sign-ups are invite-only** (`MPS_SIGNUPS=invite`). Nobody gets an inbox without a code from you.
+- **Sign-ups are open** (`MPS_SIGNUPS=open`, since 2026-12-17). Set it back to `invite` and deploy to require a code from you again. Every sign-up is still capped by the limits below.
+- **abuse@ and postmaster@** are stored in the service and also forwarded to the OPERATOR_EMAIL secret (it must be a verified destination address in Cloudflare Email Routing). The address stays secret.
 
 ## What you do (once, on your phone)
 

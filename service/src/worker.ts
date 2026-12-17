@@ -22,7 +22,7 @@ import { SocketSmtpTransport } from "./smtp-client.js";
 import type { Row, SqlDb, SqlValue } from "./sql.js";
 import type { OutboundTransport } from "./transport.js";
 import { ipBucket } from "./util.js";
-import { handleEmail, type IncomingEmail } from "./worker-email.js";
+import { forwardToOperator, handleEmail, type IncomingEmail } from "./worker-email.js";
 import { gate, type RateLimit } from "./worker-gate.js";
 
 interface SendEmail {
@@ -146,6 +146,8 @@ export default {
     const max = Number(vars.MPS_LIMIT_MAX_MESSAGE_BYTES ?? "") || 10 * 1024 * 1024;
     // One sending server flooding us is asked to retry later (its mail is not lost).
     const allow = env.RATE_LIMIT ? async (ip: string) => (await env.RATE_LIMIT!.limit({ key: `mail:${ipBucket(ip || "unknown")}` })).success : undefined;
-    await handleEmail(message, vars.MPS_INBOUND_SECRET, (req) => service(env).fetch(req), max, allow);
+    const stored = await handleEmail(message, vars.MPS_INBOUND_SECRET, (req) => service(env).fetch(req), max, allow);
+    // abuse@ and postmaster@ also go to the operator (a secret, never public).
+    if (stored) await forwardToOperator(message, vars.MPS_OPERATOR_EMAIL, vars.MPS_DOMAIN);
   },
 };

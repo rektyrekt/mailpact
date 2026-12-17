@@ -64,6 +64,8 @@ const vars = {
   // can't run locally; this test checks the relay path with a local SMTP server.
   MPS_OUTBOUND: "relay",
   MPS_RELAY_USER: "resend",
+  // The live deployment has open sign-ups; this test checks the invite gate.
+  MPS_SIGNUPS: "invite",
   MPS_RELAY_HOST: "127.0.0.1",
   MPS_RELAY_PORT: String(relayPort),
   MPS_RELAY_SECURE: "false",
