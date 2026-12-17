@@ -44,8 +44,14 @@ jobs:
             if npm view "$name@$version" version >/dev/null 2>&1; then
               echo "::notice title=$name::$version is already on npm, skipped"
             else
-              (cd "$1" && npm publish --access public $PROVENANCE)
-              echo "::notice title=$name::published $version"
+              # npm's own error lines go into the run's summary (they never contain the token).
+              if (cd "$1" && npm publish --access public $PROVENANCE) > /tmp/publish.log 2>&1; then
+                echo "::notice title=$name::published $version"
+              else
+                cat /tmp/publish.log
+                grep -E "npm (error|ERR!)" /tmp/publish.log | grep -v -i "token" | head -8 | while IFS= read -r line; do echo "::error title=$name::$line"; done
+                exit 1
+              fi
             fi
           }
           # use DIR DEP VERSION: point DIR's dependency DEP at the npm version instead of the local folder.

@@ -20,6 +20,11 @@
     "test": "node --test"
   },
   "homepage": "https://carrierbots.com",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/rektyrekt/mailpact.git",
+    "directory": "service/client"
+  },
   "keywords": [
     "mcp",
     "email",
