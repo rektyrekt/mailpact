@@ -79,19 +79,20 @@ Cloudflare's own spending limits are the backstop:
 
 | What could cost money | Included in Workers Paid | The service's own cap |
 | --- | --- | --- |
-| Emails to outside addresses ($0.35 per 1,000 extra) | 3,000 a month | 2,500 in any 30 days in a row (`MPS_LIMIT_OUTSIDE_SENDS_PER30_DAYS`), about 90 a day, 30 sign-up emails a day |
+| Emails to outside addresses ($0.35 per 1,000 extra) | 3,000 a month | 55,000 in any 30 days in a row (`MPS_LIMIT_OUTSIDE_SENDS_PER30_DAYS`), 2,000 a day, 30 sign-up emails a day: at most about $18.50 extra a month. Cloudflare's spend limits don't cover email, so this cap is the only brake. |
 | Stored mail ($0.20 per GB-month extra) | 5 GB | 2 GB in all, 50 MB per inbox, mail deleted after 30 days |
 | Requests to the Worker and Durable Object | 10 million and 1 million a month | 120 a minute per network, 5 a minute for sign-ups and reports; floods of incoming mail are asked to retry later |
-| Database writes | 50 million a month | 5,000 incoming messages a day for the whole service |
+| Database writes | 50 million a month | 20,000 incoming messages a day for the whole service (about 600,000 writes a month, well inside) |
 | Webhook calls and status checks | (requests, above) | 10,000 webhook calls a day (`MPS_LIMIT_WEBHOOK_ATTEMPTS_PER_DAY`), 200 waiting per inbox; one status check every 5 minutes (about 8,600 a month) |
 
 Requests are the one thing the service can't fully cap by itself: a big
 attack from many networks could still send millions. For that, set
 Cloudflare's **spending limits** right after upgrading (Billing >
-Spend limits): Workers $5 and Durable Objects $5, with "Block usage" on.
+Spend limits): this deployment uses Workers $20 and Durable Objects $20, with "Block usage" on.
 When a limit is reached, Cloudflare pauses the service until the next billing
-month instead of charging more. Worst case then: $5 plan + $5 + $5, plus a
-little overshoot because Cloudflare needs a few minutes to react.
+month instead of charging more. Worst case then: $5 plan + about $18.50 email + $20 + $20, plus a
+little overshoot because Cloudflare needs a few minutes to react. A normal
+busy month with no attack: $5 plan + up to about $18.50 email.
 
 ## How mail flows
 

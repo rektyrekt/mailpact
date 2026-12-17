@@ -32,19 +32,21 @@
     "MPS_CUSTOM_DOMAINS": "off",
     // The web inbox (owners sign in with an emailed link). Served only on this address.
     "MPS_WEB_ORIGIN": "https://app.carrierbots.com",
-    // About 100 a day keeps the month under 3,000 (see the 30-day cap below).
-    "MPS_LIMIT_OUTSIDE_SENDS_PER_DAY": "90",
+    // Rekt chose (2026-12-17) to allow about $20 a month of extra email.
+    // 2,000 a day stops one bad day from using most of the month.
+    "MPS_LIMIT_OUTSIDE_SENDS_PER_DAY": "2000",
     // 256 KB. Bigger messages take more computing time than the free plan's
     // 10 ms per request (measured with `npm run cpu-budget`: about 20 ms per MB).
     "MPS_LIMIT_MAX_MESSAGE_BYTES": "262144",
     "MPS_LIMIT_SIGNUPS_PER_IP_PER_DAY": "5",
     // Money and storage caps (see "Costs and caps" in README.md).
-    // Outside mail in any 30 days: under the 3,000 a month that Workers Paid
-    // includes, so email never adds to the bill.
-    "MPS_LIMIT_OUTSIDE_SENDS_PER30_DAYS": "2500",
+    // Outside mail in any 30 days. Workers Paid includes 3,000 a month, then
+    // $0.35 per 1,000: 55,000 + up to 900 system mails = at most about $18.50
+    // extra a month. Cloudflare's spend limits don't cover email, so this cap is the brake.
+    "MPS_LIMIT_OUTSIDE_SENDS_PER30_DAYS": "55000",
     // Confirmation codes, claim links and invites, per day.
     "MPS_LIMIT_SYSTEM_MAILS_PER_DAY": "30",
-    "MPS_LIMIT_RECEIVES_PER_DAY": "5000",
+    "MPS_LIMIT_RECEIVES_PER_DAY": "20000",
     // 2 GB in all (5 GB is included), 50 MB per inbox, mail kept 30 days.
     "MPS_LIMIT_MAX_STORED_BYTES": "2147483648",
     "MPS_LIMIT_MAX_STORED_BYTES_PER_INBOX": "52428800",
