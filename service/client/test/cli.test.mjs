@@ -118,3 +118,44 @@ test("pending, approve and deny work on the agent's held emails", async () => {
   assert.equal(new StateStore(loadConfig(saved.configPath).stateDir).has("pat@example.com"), false);
   process.exitCode = 0;
 });
+
+test("Claude Desktop on Windows: also writes the MSIX app's private copies, keeping other servers", () => {
+  const home = tmp();
+  const appData = join(home, "AppData", "Roaming");
+  const local = join(home, "AppData", "Local");
+  mkdirSync(join(appData, "Claude"), { recursive: true });
+  writeFileSync(join(appData, "Claude", "claude_desktop_config.json"), JSON.stringify({ mcpServers: { other: { command: "x" } } }));
+  const pkg = join(local, "Packages", "Claude_pzs8sxrjxfjjc", "LocalCache", "Roaming", "Claude");
+  mkdirSync(pkg, { recursive: true });
+  const data = join(local, "Claude-Data", "claude_pzs8sxrjxfjjc");
+  mkdirSync(data, { recursive: true });
+  writeFileSync(join(data, "claude_desktop_config.json"), JSON.stringify({ preferences: { a: 1 } }));
+  mkdirSync(join(local, "Packages", "SomethingElse_abc"), { recursive: true });
+  const [r] = addToClients({ home, platform: "win32", env: { APPDATA: appData, LOCALAPPDATA: local }, only: ["claude-desktop"], run: noClaude });
+  assert.equal(r.status, "added");
+  const read = (f) => JSON.parse(readFileSync(join(f, "claude_desktop_config.json"), "utf8"));
+  for (const dir of [join(appData, "Claude"), pkg]) {
+    assert.deepEqual(read(dir).mcpServers.other, { command: "x" });
+    assert.deepEqual(read(dir).mcpServers.carrierbots.args, ["/c", "npx", "-y", "https://carrierbots.com/cli.tgz", "mcp"]);
+  }
+  assert.deepEqual(read(data).preferences, { a: 1 });
+  assert.ok(read(data).mcpServers.carrierbots);
+});
+
+test("on Windows the claude command gets one command line (no DEP0190 warning)", () => {
+  const calls = [];
+  const run = (cmd, args, opts) => (calls.push({ cmd, args, shell: opts.shell }), { status: 0, stdout: "" });
+  addToClients({ home: tmp(), platform: "win32", env: {}, only: ["claude-code"], run });
+  assert.ok(calls.every((c) => c.args === undefined && c.shell === true));
+  assert.ok(calls.some((c) => c.cmd === "claude mcp add carrierbots --scope user -- cmd /c npx -y https://carrierbots.com/cli.tgz mcp"));
+});
+
+test("apps look in CARRIERBOTS_HOME when it is set", () => {
+  const home = tmp();
+  mkdirSync(join(home, ".cursor"));
+  const calls = [];
+  const run = (cmd, args) => (calls.push([cmd, ...args].join(" ")), { status: 0, stdout: "" });
+  addToClients({ home, platform: "linux", env: { CARRIERBOTS_HOME: "/data/cb" }, only: ["cursor", "claude-code"], run });
+  assert.deepEqual(JSON.parse(readFileSync(join(home, ".cursor", "mcp.json"), "utf8")).mcpServers.carrierbots.env, { CARRIERBOTS_HOME: "/data/cb" });
+  assert.ok(calls.includes("claude mcp add carrierbots --scope user -e CARRIERBOTS_HOME=/data/cb -- npx -y https://carrierbots.com/cli.tgz mcp"));
+});
