@@ -26,7 +26,7 @@ import { forwardToOperator, handleEmail, type IncomingEmail } from "./worker-ema
 import { gate, type RateLimit } from "./worker-gate.js";
 
 interface SendEmail {
-  send(message: EmailMessage): Promise<unknown>;
+  send(message: EmailMessage): Promise<{ messageId?: string } | undefined>;
 }
 
 interface Env {
@@ -92,21 +92,28 @@ const noOutside: OutboundTransport = {
  */
 export class CloudflareEmailTransport implements OutboundTransport {
   readonly kind = "cloudflare";
+  // Seen live (17 Dec 2026): Gmail reported our mps1 signature as failing because
+  // Cloudflare had put in its own Message-ID. Its docs list Date as replaced too.
+  readonly replacesHeaders = ["Message-ID", "Date"] as const;
   constructor(private readonly binding: SendEmail) {}
   async deliver(raw: Uint8Array, from: string, to: string[]) {
     const text = new TextDecoder("latin1").decode(raw);
     const accepted: string[] = [];
     const rejected: string[] = [];
+    // Cloudflare replaces the Message-ID (and Date), one per recipient. Keep the new ones,
+    // so replies (which quote it in In-Reply-To) can be matched to what was sent.
+    const messageIds: Record<string, string> = {};
     for (const r of to) {
       try {
-        await this.binding.send(new EmailMessage(from, r, text));
+        const res = await this.binding.send(new EmailMessage(from, r, text));
+        if (res && typeof res.messageId === "string") messageIds[r.toLowerCase()] = res.messageId;
         accepted.push(r);
       } catch (e) {
         console.log(`Cloudflare Email Sending refused ${r}: ${(e as { code?: string }).code ?? ""} ${(e as Error).message}`);
         rejected.push(r);
       }
     }
-    return { accepted, rejected };
+    return { accepted, rejected, messageIds };
   }
 }
 

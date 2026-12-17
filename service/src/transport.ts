@@ -14,10 +14,18 @@ import type { OutboundConfig } from "./config.js";
 export interface OutboundResult {
   accepted: string[];
   rejected: string[];
+  /** The Message-ID each recipient actually got, when the sending service changes it. */
+  messageIds?: Record<string, string>;
 }
 
 export interface OutboundTransport {
   readonly kind: string;
+  /**
+   * Headers the sending service replaces with its own (Cloudflare sets a new
+   * Message-ID and Date). Our DKIM signature must not cover them, or it breaks
+   * on the way and the Agent-of header loses its proof.
+   */
+  readonly replacesHeaders?: readonly string[];
   deliver(raw: Buffer, from: string, to: string[]): Promise<OutboundResult>;
   close?(): void;
 }

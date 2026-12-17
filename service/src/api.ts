@@ -286,7 +286,14 @@ export function createHandler(svc: MailService): ApiHandler {
         note: "Not sent yet: this inbox's owner approves each message first, in the web inbox. It goes out when they say yes.",
       };
     }
-    return { accepted: out.accepted, rejected: out.rejected, id: out.id, ...(Object.keys(out.reasons).length ? { reasons: out.reasons } : {}), usage: svc.usage(svc.store.inbox(i.id)!) };
+    return {
+      accepted: out.accepted,
+      rejected: out.rejected,
+      id: out.id,
+      ...(Object.keys(out.reasons).length ? { reasons: out.reasons } : {}),
+      ...(out.messageIds ? { message_ids: out.messageIds } : {}),
+      usage: svc.usage(svc.store.inbox(i.id)!),
+    };
   });
   on("GET", "/v0/messages", (c) => {
     const i = c.inbox();

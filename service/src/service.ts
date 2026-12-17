@@ -50,6 +50,8 @@ export interface SendOutcome {
   rejected: string[];
   /** Why each rejected recipient was rejected. */
   reasons: Record<string, string>;
+  /** The Message-ID each recipient got, where the sending service replaced ours. */
+  messageIds?: Record<string, string>;
 }
 
 export interface ReceiveContext {
@@ -817,6 +819,7 @@ export class MailService {
     for (const r of allowed) (this.store.inboxByAddress(r) || this.isHostedDomain(r) ? local : remote).push(r);
     const accepted: string[] = [];
     const rejected: string[] = Object.keys(reasons);
+    const messageIds: Record<string, string> = {};
 
     const outsideCap = this.cfg.limits.outsideSendsPerDay;
     if (remote.length && outsideCap > 0 && this.transport.kind !== "none") {
@@ -843,6 +846,7 @@ export class MailService {
     if (remote.length) {
       try {
         const res = await this.transport.deliver(signed, inbox.address, remote);
+        Object.assign(messageIds, res.messageIds ?? {});
         if (res.accepted.length) this.store.addUsage("send-outside", day, res.accepted.length);
         // For the status page. On the free plan a refusal can just mean "not a verified address", so only count real errors there.
         if (res.accepted.length) this.store.addUsage("outside-ok", hourKey(this.now()), res.accepted.length);
@@ -891,7 +895,7 @@ export class MailService {
       },
       signed,
     );
-    return { id, accepted, rejected, reasons };
+    return { id, accepted, rejected, reasons, ...(Object.keys(messageIds).length ? { messageIds } : {}) };
   }
 
   private isHostedDomain(address: string): boolean {
@@ -902,9 +906,10 @@ export class MailService {
   private async dkimSignFor(domainName: string, raw: Buffer, headerList: string[]): Promise<Buffer> {
     const d = this.store.domain(domainName);
     if (!d) throw new Error(`No DKIM key for ${domainName}`);
+    const replaced = new Set((this.transport.replacesHeaders ?? []).map((h) => h.toLowerCase()));
     const res = await dkimSign(raw, {
       canonicalization: "relaxed/relaxed",
-      headerList,
+      headerList: headerList.filter((h) => !replaced.has(h.toLowerCase())),
       signatureData: [{ signingDomain: d.name, selector: d.dkim_selector, privateKey: d.dkim_private_pem }],
     });
     if (res.errors.length || !res.signatures) throw new Error(`DKIM signing failed for ${domainName}`);

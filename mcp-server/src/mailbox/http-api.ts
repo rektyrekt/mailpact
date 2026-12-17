@@ -51,8 +51,18 @@ export class HttpApiMailbox implements Mailbox {
       headers: { "content-type": "application/json" },
       body: JSON.stringify({ ...envelope, raw: Buffer.from(raw, "binary").toString("base64") }),
     });
-    const j = (await res.json()) as { accepted?: string[]; rejected?: string[]; id?: string; held?: string[] };
-    return { accepted: j.accepted ?? [], rejected: j.rejected ?? [], ...(j.id ? { providerId: j.id } : {}), ...(Array.isArray(j.held) && j.held.length ? { held: j.held } : {}) };
+    const j = (await res.json()) as { accepted?: string[]; rejected?: string[]; id?: string; held?: string[]; message_ids?: unknown };
+    const ids =
+      j.message_ids && typeof j.message_ids === "object"
+        ? Object.fromEntries(Object.entries(j.message_ids as Record<string, unknown>).filter((e): e is [string, string] => typeof e[1] === "string"))
+        : {};
+    return {
+      accepted: j.accepted ?? [],
+      rejected: j.rejected ?? [],
+      ...(j.id ? { providerId: j.id } : {}),
+      ...(Array.isArray(j.held) && j.held.length ? { held: j.held } : {}),
+      ...(Object.keys(ids).length ? { messageIds: ids } : {}),
+    };
   }
 
   private settings?: { at: number; value: OwnerSettings };

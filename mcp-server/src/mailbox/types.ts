@@ -28,6 +28,8 @@ export interface SendResult {
   providerId?: string;
   /** Recipients of a message the mailbox's owner must approve before it goes out (nothing sent yet). */
   held?: string[];
+  /** The Message-ID each recipient actually got, when the provider replaced ours. */
+  messageIds?: Record<string, string>;
 }
 
 /** Settings the mailbox's human owner chose at their provider (for example in a web inbox). */

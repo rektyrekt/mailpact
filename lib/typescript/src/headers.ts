@@ -111,6 +111,8 @@ export interface DkimSignatureTags {
   d?: string;
   s?: string;
   h: string[];
+  /** The signature itself (b=), without spaces. */
+  b?: string;
 }
 
 export function parseDkimSignature(value: string): DkimSignatureTags {
@@ -120,7 +122,7 @@ export function parseDkimSignature(value: string): DkimSignatureTags {
     if (eq === -1) continue;
     tags[part.slice(0, eq).trim().toLowerCase()] = part.slice(eq + 1).replace(/\s+/g, "");
   }
-  return { d: tags.d?.toLowerCase(), s: tags.s, h: (tags.h ?? "").split(":").filter(Boolean).map((x) => x.toLowerCase()) };
+  return { d: tags.d?.toLowerCase(), s: tags.s, h: (tags.h ?? "").split(":").filter(Boolean).map((x) => x.toLowerCase()), ...(tags.b ? { b: tags.b } : {}) };
 }
 
 /** Relaxed alignment, approximated without the Public Suffix List: same domain or a parent/child of it. */
@@ -144,17 +146,28 @@ export interface DkimCoverage {
  * headers. This only inspects the h= tag; whether the signature actually verifies
  * must come from your mail server (see readAuthenticationResults).
  */
-export function checkDkimCoverage(headers: Header[], fromAddress: string): DkimCoverage {
+export function checkDkimCoverage(headers: Header[], fromAddress: string, auth?: AuthResults): DkimCoverage {
   const required = new Set(["from"]);
   for (const h of headers) {
     const n = h.name.toLowerCase();
     if (n === "agent-of" || n === "agent-attribution" || n.startsWith("mailpact-")) required.add(n);
   }
   const fromDomain = domainOf(fromAddress);
+  // With your mail server's results, only a signature that actually passed counts:
+  // otherwise a broken (or made-up) signature listing the headers, next to a
+  // different one that passed, would look like proof. header.b says which is which.
+  const aligned = (auth?.dkim ?? []).filter((r) => r.domain !== undefined && relaxedAligned(r.domain, fromDomain));
+  const passedB = aligned.filter((r) => r.result === "pass" && r.b).map((r) => r.b!);
+  const anyFailed = aligned.some((r) => r.result !== "pass");
+  const counts = (sig: DkimSignatureTags): boolean => {
+    if (!auth) return true;
+    if (passedB.length) return !!sig.b && passedB.some((b) => sig.b!.startsWith(b));
+    return aligned.some((r) => r.result === "pass") && !anyFailed;
+  };
   let best: DkimCoverage = { ok: false, missing: [...required] };
   for (const v of getHeaders(headers, "DKIM-Signature")) {
     const sig = parseDkimSignature(v);
-    if (!sig.d || !relaxedAligned(sig.d, fromDomain)) continue;
+    if (!sig.d || !relaxedAligned(sig.d, fromDomain) || !counts(sig)) continue;
     const missing = [...required].filter((r) => !sig.h.includes(r));
     if (missing.length < best.missing.length || best.domain === undefined) best = { ok: missing.length === 0, missing, domain: sig.d };
   }
@@ -165,7 +178,8 @@ export function checkDkimCoverage(headers: Header[], fromAddress: string): DkimC
 // Authentication-Results (RFC 8601)
 
 export interface AuthResults {
-  dkim: { result: string; domain?: string }[];
+  /** b: the first characters of the signature (header.b), which says which DKIM-Signature this result is for. */
+  dkim: { result: string; domain?: string; b?: string }[];
   spf?: string;
   dmarc?: string;
 }
@@ -191,7 +205,8 @@ export function readAuthenticationResults(headers: Header[], trustedAuthservId: 
         // RFC 8601 lets servers report the signing domain as header.d or as
         // header.i (an identity like @example.com). Gmail and mailauth use header.i.
         const d = (/header\.d\s*=\s*([^\s;]+)/i.exec(props)?.[1] ?? /header\.i\s*=\s*[^\s;@]*@([^\s;]+)/i.exec(props)?.[1])?.toLowerCase();
-        out.dkim.push(d ? { result, domain: d } : { result });
+        const b = /header\.b\s*=\s*"?([A-Za-z0-9+/=]+)"?/i.exec(props)?.[1];
+        out.dkim.push({ result, ...(d ? { domain: d } : {}), ...(b ? { b } : {}) });
       } else if (method === "spf") out.spf = result;
       else if (method === "dmarc") out.dmarc = result;
     }

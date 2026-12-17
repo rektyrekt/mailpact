@@ -227,7 +227,7 @@ export async function evaluateIncoming(msg: ParsedMessage, opts: EvaluateOptions
   const auth = "trustedAuthservId" in opts.auth ? readAuthenticationResults(msg.headers, opts.auth.trustedAuthservId) : opts.auth;
   if (!senderAuthenticated(auth, fromAddr)) verified.push("DKIM/DMARC did not pass with alignment to the From domain");
   if (msg.disclosure.isAgent) {
-    const cov = checkDkimCoverage(msg.headers, fromAddr);
+    const cov = checkDkimCoverage(msg.headers, fromAddr, auth);
     if (!cov.ok) verified.push(`DKIM signature does not cover: ${cov.missing.join(", ")}`);
   }
   let keys: MailpactKeysFile | KeyResolver | null = opts.keys ?? null;

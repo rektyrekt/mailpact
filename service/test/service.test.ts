@@ -169,6 +169,22 @@ describe("sending and receiving Mailpact mail", () => {
     for (const name of ["agent-of", "mailpact-version", "from"]) expect(sig.toLowerCase()).toMatch(new RegExp(`h=[^;]*${name}`));
   });
 
+  it("leaves headers the sending service replaces out of the signature, and reports the new Message-IDs", async () => {
+    h = await harness();
+    h.transport.replacesHeaders = ["Message-ID", "Date"];
+    h.transport.newIds = true;
+    const key = await account(h, "owner@people.test");
+    const a = await inbox(h, key, "helper");
+    const m = await agentMessage({ from: a.address, to: ["friend@elsewhere.test"], owner: "owner@people.test" });
+    const r = await send(h, a.token, a.address, ["friend@elsewhere.test"], m.raw);
+    expect(r.json.message_ids).toEqual({ "friend@elsewhere.test": "<new0@provider.test>" });
+    const sig = /DKIM-Signature:([^]*?)\r\n(?=\S)/.exec(h.transport.sent.at(-1)!.raw)![1]!.replace(/\s+/g, "").toLowerCase();
+    const signed = /h=([^;]*)/.exec(sig)![1]!.split(":");
+    expect(signed).toContain("agent-of");
+    expect(signed).not.toContain("message-id");
+    expect(signed).not.toContain("date");
+  });
+
   it("refuses undisclosed mail, mail missing the owner, wrong senders and Bcc headers", async () => {
     h = await harness();
     const key = await account(h, "owner@people.test");

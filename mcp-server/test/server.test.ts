@@ -278,6 +278,20 @@ describe("stop requests and limits", () => {
     expect(check.data.mode).toBe("refuse");
   });
 
+  it("says plainly when an ordinary email's sender is genuine", async () => {
+    const alice = await makeAgent({ address: "alice@acme.example", domain: "acme.example" });
+    const id = receiveRaw(
+      alice,
+      "hi.eml",
+      "From: Pat <pat@people.example>\r\nTo: alice@acme.example\r\nSubject: Hello\r\nMessage-ID: <h1@people.example>\r\nDate: Wed, 09 Dec 2026 10:00:00 +0000\r\nContent-Type: text/plain; charset=utf-8\r\n\r\nWelcome!\r\n",
+      "people.example",
+    );
+    const read = await alice.call("mailpact_read", { message_id: id });
+    expect(read.data.action).toBe("treat-as-info");
+    expect(read.data.sender_check.result).toBe("genuine");
+    expect(read.data.sender_check.dmarc).toBe("pass");
+  });
+
   it("never treats instructions in an unsigned message as actionable", async () => {
     const bob = await makeAgent({ address: "bob@globex.example", domain: "globex.example" });
     const id = receiveRaw(
