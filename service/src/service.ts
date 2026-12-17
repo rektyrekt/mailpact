@@ -90,16 +90,30 @@ function stripHeaders(raw: Buffer, shouldDrop: (name: string, value: string) => 
   return Buffer.from(kept.join("\r\n") + rest, "latin1");
 }
 
+/**
+ * An outside mail provider that has to know each customer domain before it
+ * will send or receive its mail (Amazon SES on the Cloudflare deployment).
+ */
+export interface DomainMailProvider {
+  /** Shown in the domain's check list, e.g. "Amazon SES". */
+  readonly name: string;
+  /** Register the (DNS-verified) domain; "ready" once the provider will send and receive its mail. */
+  register(d: Domain): Promise<"ready" | "pending" | "failed" | "missing">;
+  remove(name: string): Promise<void>;
+}
+
 export class MailService {
   readonly store: Store;
   readonly resolver: DnsResolver;
   readonly transport: OutboundTransport;
+  readonly domainProvider: DomainMailProvider | undefined;
   constructor(
     readonly cfg: ServiceConfig,
-    opts: { store: Store; transport: OutboundTransport },
+    opts: { store: Store; transport: OutboundTransport; domainProvider?: DomainMailProvider },
   ) {
     this.store = opts.store;
     this.transport = opts.transport;
+    this.domainProvider = opts.domainProvider;
     this.resolver = serviceResolver(cfg, this.store, cfg.resolver);
     this.ensureServiceDomain();
   }
@@ -409,8 +423,15 @@ export class MailService {
   // ---------------------------------------------------------------------------
   // Domains
 
+  /** May this account add its own domains? */
+  customDomainsFor(account: Pick<Account, "owner_email">): boolean {
+    if (!this.cfg.allowCustomDomains) return false;
+    if (!this.cfg.customDomainsOperatorOnly) return true;
+    return !!this.cfg.operatorEmail && account.owner_email.toLowerCase() === this.cfg.operatorEmail.toLowerCase();
+  }
+
   async addDomain(account: Account, name: unknown): Promise<{ domain: Domain; records: DnsRecordToAdd[] }> {
-    if (!this.cfg.allowCustomDomains)
+    if (!this.customDomainsFor(account))
       throw new ApiError(403, "custom_domains_off", `This deployment can't host your own domain yet. Use an address on ${this.cfg.serviceDomain} instead.`);
     if (typeof name !== "string" || !validDomain(name.toLowerCase())) throw new ApiError(400, "invalid_domain", "Give a domain name such as example.com (internationalized names in xn-- form)");
     const d = name.toLowerCase().replace(/\.$/, "");
@@ -434,7 +455,11 @@ export class MailService {
       created_at: this.now(),
       verified_at: null,
     };
-    if (existing) this.store.deleteDomain(d);
+    if (existing) {
+      // The earlier, never-verified claim may have reached the provider with its own DKIM key.
+      if (this.domainProvider) await this.domainProvider.remove(d).catch(() => {});
+      this.store.deleteDomain(d);
+    }
     this.store.insertDomain(domain);
     return { domain, records: recordsFor(this.cfg, domain) };
   }
@@ -449,6 +474,19 @@ export class MailService {
     const d = this.ownDomain(account, name);
     // Ownership is checked against the real DNS (cfg.resolver in tests), never against our own answers.
     const checks = await checkRecords(this.cfg, d, this.cfg.resolver ?? defaultResolver);
+    // Only once the DNS proves ownership is the domain registered with the sending provider.
+    if (this.domainProvider && checks.filter((c) => c.required).every((c) => c.ok)) {
+      let state: string;
+      try {
+        state = await this.domainProvider.register(d);
+      } catch (e) {
+        console.error(`${this.domainProvider.name} could not register ${d.name}: ${(e as Error).message}`);
+        state = "error";
+      }
+      const found =
+        state === "ready" ? ["ready"] : state === "pending" ? ["still checking your DKIM record (usually a few minutes; check again soon)"] : state === "failed" ? ["could not find your DKIM record; check it, then verify again"] : ["not reachable right now; try again in a few minutes"];
+      checks.push({ name: this.domainProvider.name, type: "PROVIDER", required: true, ok: state === "ready", found });
+    }
     const verified = checks.filter((c) => c.required).every((c) => c.ok);
     if (verified && d.status !== "verified") {
       const other = this.store.domain(d.name);
@@ -458,9 +496,11 @@ export class MailService {
     return { domain: this.store.domain(d.name)!, checks, verified };
   }
 
-  deleteDomain(account: Account, name: string): void {
+  async deleteDomain(account: Account, name: string): Promise<void> {
     const d = this.ownDomain(account, name);
     if (this.store.inboxesOnDomain(d.name).length) throw new ApiError(409, "domain_in_use", "Delete this domain's inboxes first");
+    // Never remove a domain the provider still knows another account by (only the verified owner's delete counts).
+    if (this.domainProvider && d.status === "verified") await this.domainProvider.remove(d.name);
     this.store.deleteDomain(d.name);
   }
 

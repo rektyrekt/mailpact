@@ -251,8 +251,8 @@ export function createHandler(svc: MailService): ApiHandler {
     const r = await svc.verifyDomain(c.account(), decodeURIComponent(c.params[0]!).toLowerCase());
     return { domain: r.domain.name, status: r.domain.status, verified: r.verified, checks: r.checks };
   });
-  on("DELETE", "/v0/domains/:domain", (c) => {
-    svc.deleteDomain(c.account(), decodeURIComponent(c.params[0]!).toLowerCase());
+  on("DELETE", "/v0/domains/:domain", async (c) => {
+    await svc.deleteDomain(c.account(), decodeURIComponent(c.params[0]!).toLowerCase());
     return { deleted: true };
   });
 

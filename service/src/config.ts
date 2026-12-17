@@ -3,6 +3,7 @@
  * start` works on a laptop with no setup and no mail ever leaves the machine.
  */
 import { join } from "node:path";
+import type { SesSettings } from "./aws.js";
 
 export interface Limits {
   /** Messages one inbox may send per UTC day. */
@@ -179,6 +180,19 @@ export interface ServiceConfig {
   /** Let accounts add their own domains. Off for deployments that can't receive mail for other domains. */
   allowCustomDomains: boolean;
   /**
+   * Amazon SES for custom domains (MPS_CUSTOM_DOMAINS=ses): their mail is
+   * received by SES (MX inbound-smtp.<region>.amazonaws.com) and sent through
+   * SES. Used where the service's own mail host can't serve other people's
+   * domains, such as Cloudflare. Unset: custom domains use mailHost directly.
+   */
+  ses?: SesSettings;
+  /**
+   * MPS_CUSTOM_DOMAINS_TESTING=operator: only the operator's own account
+   * (owner email = operatorEmail) may add domains, so the feature can be
+   * tested with real mail before it is offered to anyone.
+   */
+  customDomainsOperatorOnly?: boolean;
+  /**
    * Who may sign up. "invite" (default): every new account, and every agent
    * self-signup, needs an unused invite code from the operator. "open": anyone.
    */
@@ -231,6 +245,24 @@ function webOrigin(v: string | undefined): string | undefined {
   throw new Error("MPS_WEB_ORIGIN must be an https origin like https://app.example.com (or http://localhost:port)");
 }
 
+function sesFromEnv(env: NodeJS.ProcessEnv): SesSettings {
+  const need = ["MPS_SES_REGION", "MPS_SES_ACCESS_KEY_ID", "MPS_SES_SECRET_ACCESS_KEY", "MPS_SES_BUCKET", "MPS_SES_TOPIC_ARN"];
+  const missing = need.filter((n) => !env[n]);
+  if (missing.length) throw new Error(`MPS_CUSTOM_DOMAINS=ses needs ${missing.join(", ")}`);
+  const region = env.MPS_SES_REGION!;
+  if (!/^[a-z]{2}(-[a-z]+)+-\d$/.test(region)) throw new Error("MPS_SES_REGION must be an AWS region such as us-east-1");
+  if (!/^arn:aws:sns:[a-z0-9-]+:\d{12}:[A-Za-z0-9_-]+$/.test(env.MPS_SES_TOPIC_ARN!)) throw new Error("MPS_SES_TOPIC_ARN must be an SNS topic ARN");
+  if (!/^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$/.test(env.MPS_SES_BUCKET!)) throw new Error("MPS_SES_BUCKET must be an S3 bucket name");
+  return {
+    region,
+    accessKeyId: env.MPS_SES_ACCESS_KEY_ID!,
+    secretAccessKey: env.MPS_SES_SECRET_ACCESS_KEY!,
+    bucket: env.MPS_SES_BUCKET!,
+    prefix: env.MPS_SES_PREFIX ?? "inbound/",
+    topicArn: env.MPS_SES_TOPIC_ARN!,
+  };
+}
+
 /** Settings from environment variables (see README). */
 export function configFromEnv(env: NodeJS.ProcessEnv = process.env): ServiceConfig {
   const serviceDomain = (env.MPS_DOMAIN ?? "agents.localhost").toLowerCase();
@@ -252,6 +284,14 @@ export function configFromEnv(env: NodeJS.ProcessEnv = process.env): ServiceConf
       ...(env.MPS_RELAY_PASSWORD ? { password: env.MPS_RELAY_PASSWORD } : {}),
     };
   }
+  let ses: SesSettings | undefined;
+  if (env.MPS_CUSTOM_DOMAINS === "ses") {
+    try {
+      ses = sesFromEnv(env);
+    } catch (e) {
+      console.log(`Custom domains are off: ${(e as Error).message}`);
+    }
+  }
   const limits = { ...DEFAULT_LIMITS };
   for (const k of Object.keys(limits) as (keyof Limits)[]) {
     const envName = `MPS_LIMIT_${k.replace(/[A-Z]/g, (c) => `_${c}`).toUpperCase()}`;
@@ -272,7 +312,10 @@ export function configFromEnv(env: NodeJS.ProcessEnv = process.env): ServiceConf
     reservedLocalParts: RESERVED_LOCAL_PARTS,
     trustProxy: env.MPS_TRUST_PROXY === "true",
     ...(env.MPS_INBOUND_SECRET ? { inboundSecret: env.MPS_INBOUND_SECRET } : {}),
-    allowCustomDomains: env.MPS_CUSTOM_DOMAINS !== "off",
+    // With MPS_CUSTOM_DOMAINS=ses but missing or bad SES settings, custom domains stay off (the rest of the service still runs).
+    allowCustomDomains: env.MPS_CUSTOM_DOMAINS === "ses" ? !!ses : env.MPS_CUSTOM_DOMAINS !== "off",
+    ...(ses ? { ses } : {}),
+    ...(env.MPS_CUSTOM_DOMAINS_TESTING === "operator" ? { customDomainsOperatorOnly: true } : {}),
     signups: env.MPS_SIGNUPS === "open" ? "open" : "invite",
     ...(env.MPS_ADMIN_SECRET ? { adminSecret: env.MPS_ADMIN_SECRET } : {}),
     siteOrigins: (env.MPS_SITE_ORIGINS ?? "")

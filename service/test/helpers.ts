@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { composeMessage, generateSigningKey, type Intent } from "mailpact";
 import { type DnsResolver, DEFAULT_LIMITS, type Limits, RESERVED_LOCAL_PARTS, type ServiceConfig } from "../src/config.js";
 import { startService, type Running } from "../src/app.js";
-import { type MailService, solvePow } from "../src/service.js";
+import { type DomainMailProvider, type MailService, solvePow } from "../src/service.js";
 import { nodeService } from "../src/node.js";
 import type { OutboundResult, OutboundTransport } from "../src/transport.js";
 
@@ -62,7 +62,11 @@ export interface Harness {
   stop(): Promise<void>;
 }
 
-export async function harness(limits: Partial<Limits> = {}, overrides: Partial<ServiceConfig> = {}): Promise<Harness> {
+export async function harness(
+  limits: Partial<Limits> = {},
+  overrides: Partial<ServiceConfig> = {},
+  extra: { transport?: (capture: CaptureTransport) => OutboundTransport; domainProvider?: DomainMailProvider } = {},
+): Promise<Harness> {
   const dir = mkdtempSync(join(tmpdir(), "mps-"));
   const dns = new FakeDns();
   const now = { t: Date.parse("2026-12-09T12:00:00Z") };
@@ -89,7 +93,7 @@ export async function harness(limits: Partial<Limits> = {}, overrides: Partial<S
     ...overrides,
   };
   const transport = new CaptureTransport();
-  const svc = nodeService(cfg, { transport });
+  const svc = nodeService(cfg, { transport: extra.transport ? extra.transport(transport) : transport, ...(extra.domainProvider ? { domainProvider: extra.domainProvider } : {}) });
   const run = await startService(cfg, svc);
   const base = `http://127.0.0.1:${run.httpPort}`;
   return {

@@ -29,7 +29,15 @@
     "MPS_SIGNUPS": "open",
     // Web pages allowed to send the "Get an invite" waitlist form (service/site).
     "MPS_SITE_ORIGINS": "https://carrierbots.com,https://www.carrierbots.com",
-    "MPS_CUSTOM_DOMAINS": "off",
+    // Customers' own domains (agent@theircompany.com) run through Amazon SES,
+    // since Cloudflare only handles mail for our own domain. See
+    // deploy/ses/README.md. Until the "Set up custom domains (Amazon SES)"
+    // workflow has given the Worker its MPS_SES_* secrets, custom domains stay off.
+    "MPS_CUSTOM_DOMAINS": "ses",
+    // While testing with real mail, only the operator's own account (the
+    // MPS_OPERATOR_EMAIL secret) may add a domain; everyone else still sees
+    // "not available yet". Remove this line to offer custom domains to everyone.
+    "MPS_CUSTOM_DOMAINS_TESTING": "operator",
     // The web inbox (owners sign in with an emailed link). Served only on this address.
     "MPS_WEB_ORIGIN": "https://app.carrierbots.com",
     // Rekt chose (2026-12-17) to allow about $20 a month of extra email.
