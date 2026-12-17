@@ -212,7 +212,7 @@ describe("Authentication-Results with header.i only", () => {
       "hello",
     ].join("\r\n");
     const auth = readAuthenticationResults(parseMessage(raw).headers, "mx.globex.example");
-    expect(auth.dkim).toEqual([{ result: "pass", domain: "acme.example" }]);
+    expect(auth.dkim).toEqual([{ result: "pass", domain: "acme.example", b: "TXuCNlsq" }]);
     expect(senderAuthenticated(auth, "a@acme.example")).toBe(true);
     expect(senderAuthenticated(auth, "a@evil.example")).toBe(false);
   });
@@ -227,5 +227,36 @@ describe("addresses", () => {
       { address: "b@t.example" },
     ]);
     expect(formatAddress({ name: "Lee, Sam", address: "sam@x.example" })).toBe('"Lee, Sam" <sam@x.example>');
+  });
+});
+
+describe("DKIM coverage counts only signatures that passed", () => {
+  // Seen live: the sending service changed Message-ID, so our signature (covering
+  // Agent-of) failed while the service's own signature (not covering it) passed.
+  const raw = (ar: string) =>
+    [
+      `Authentication-Results: mx.globex.example; ${ar}; dmarc=pass header.from=acme.example`,
+      "DKIM-Signature: v=1; d=acme.example; s=relay; h=From:To:Subject; b=RELAYsigAAAA; bh=x",
+      "DKIM-Signature: v=1; d=acme.example; s=mp1; h=Agent-of:Mailpact-Version:From; b=OURSsigBBBB; bh=x",
+      "From: a@acme.example",
+      "To: b@globex.example",
+      "Agent-of: owner@acme.example",
+      "Mailpact-Version: 0.1",
+      "",
+      "hi",
+    ].join("\r\n");
+  const cover = (ar: string) => {
+    const m = parseMessage(raw(ar));
+    return checkDkimCoverage(m.headers, "a@acme.example", readAuthenticationResults(m.headers, "mx.globex.example"));
+  };
+  it("refuses coverage from a signature that failed", () => {
+    expect(cover('dkim=pass header.i=@acme.example header.b="RELAYsig"; dkim=fail header.i=@acme.example header.b="OURSsigB"').ok).toBe(false);
+  });
+  it("accepts coverage from the signature that passed", () => {
+    expect(cover('dkim=fail header.i=@acme.example header.b="RELAYsig"; dkim=pass header.i=@acme.example header.b="OURSsigB"').ok).toBe(true);
+  });
+  it("without header.b, mixed results prove nothing", () => {
+    expect(cover("dkim=pass header.d=acme.example; dkim=fail header.d=acme.example").ok).toBe(false);
+    expect(cover("dkim=pass header.d=acme.example; dkim=pass header.d=acme.example").ok).toBe(true);
   });
 });

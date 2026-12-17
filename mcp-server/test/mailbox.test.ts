@@ -19,7 +19,7 @@ describe("HttpApiMailbox", () => {
     const fetch = (async (url: string, init: RequestInit = {}) => {
       const headers = new Headers(init.headers as Record<string, string>);
       calls.push({ url, method: init.method ?? "GET", auth: headers.get("authorization"), ...(init.body ? { body: String(init.body) } : {}) });
-      if (url.endsWith("/v0/messages") && init.method === "POST") return new Response(JSON.stringify({ accepted: ["b@x.example"], rejected: [], id: "m1" }));
+      if (url.endsWith("/v0/messages") && init.method === "POST") return new Response(JSON.stringify({ accepted: ["b@x.example"], rejected: [], id: "m1", message_ids: { "b@x.example": "<new1@x.example>" } }));
       if (url.includes("/v0/messages?")) return new Response(JSON.stringify({ messages: [{ id: 7, from: "b@x.example", subject: "hi", seen: false }] }));
       if (url.endsWith("/v0/messages/7/raw")) return new Response("Subject: hi\r\n\r\nbody");
       if (url.endsWith("/v0/messages/7/seen")) return new Response(null, { status: 204 });
@@ -27,7 +27,7 @@ describe("HttpApiMailbox", () => {
     }) as typeof globalThis.fetch;
     const mb = new HttpApiMailbox({ baseUrl: "https://api.mail.example/", token: "t0k", fetch });
     const sent = await mb.send("Subject: hi\r\n\r\nbody", { from: "a@x.example", to: ["b@x.example"] });
-    expect(sent).toEqual({ accepted: ["b@x.example"], rejected: [], providerId: "m1" });
+    expect(sent).toEqual({ accepted: ["b@x.example"], rejected: [], providerId: "m1", messageIds: { "b@x.example": "<new1@x.example>" } });
     expect(JSON.parse(calls[0]!.body!).raw).toBe(Buffer.from("Subject: hi\r\n\r\nbody").toString("base64"));
     expect(calls[0]!.auth).toBe("Bearer t0k");
     expect((await mb.list({ limit: 5, unseenOnly: true }))[0]).toMatchObject({ id: "7", seen: false });

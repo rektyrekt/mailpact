@@ -11,11 +11,20 @@ import type { OutboundResult, OutboundTransport } from "../src/transport.js";
 /** Captures outside mail instead of sending it. */
 export class CaptureTransport implements OutboundTransport {
   readonly kind = "capture";
+  /** Pretend the sending service replaces these headers (as Cloudflare does). */
+  replacesHeaders?: string[];
+  /** Pretend the sending service hands back new Message-IDs. */
+  newIds = false;
   sent: { raw: string; from: string; to: string[] }[] = [];
   refuse = new Set<string>();
   async deliver(raw: Buffer, from: string, to: string[]): Promise<OutboundResult> {
     this.sent.push({ raw: raw.toString("latin1"), from, to });
-    return { accepted: to.filter((t) => !this.refuse.has(t)), rejected: to.filter((t) => this.refuse.has(t)) };
+    const accepted = to.filter((t) => !this.refuse.has(t));
+    return {
+      accepted,
+      rejected: to.filter((t) => this.refuse.has(t)),
+      ...(this.newIds ? { messageIds: Object.fromEntries(accepted.map((t, i) => [t.toLowerCase(), `<new${i}@provider.test>`])) } : {}),
+    };
   }
   codeFor(to: string): string {
     const m = [...this.sent].reverse().find((s) => s.to.includes(to));
