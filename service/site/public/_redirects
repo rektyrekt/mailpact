@@ -1,0 +1,4 @@
+# Each release of the setup command has its own address (cli-<version>.tgz),
+# because npx never downloads an address again once it has it. All of them
+# lead to the latest build, so a link copied from an older page still works.
+/cli-* /cli.tgz 302

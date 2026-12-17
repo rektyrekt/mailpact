@@ -12,7 +12,11 @@ export const SERVER_NAME = "carrierbots";
  * self-contained npm tarball, so it needs no npm registry account. Once it is
  * on the registry, CARRIERBOTS_PACKAGE=carrierbots (or a new default) switches to it.
  */
-export const PACKAGE_SPEC = process.env.CARRIERBOTS_PACKAGE ?? "https://carrierbots.com/cli.tgz";
+/* global __CARRIERBOTS_VERSION__ */
+// Set by scripts/build-tarball.mjs. npx never re-downloads a URL it has seen, so a
+// released build names its own URL (cli-<version>.tgz) for the apps to run.
+const BUILD_VERSION = typeof __CARRIERBOTS_VERSION__ === "string" ? __CARRIERBOTS_VERSION__ : "";
+export const PACKAGE_SPEC = process.env.CARRIERBOTS_PACKAGE ?? (BUILD_VERSION ? `https://carrierbots.com/cli-${BUILD_VERSION}.tgz` : "https://carrierbots.com/cli.tgz");
 
 /** The command an app runs to start the server. Windows apps need cmd /c to find npx. */
 export function serverCommand(platform = process.platform) {
