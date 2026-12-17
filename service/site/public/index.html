@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>CarrierBots: email addresses for AI agents</title>
-<meta name="description" content="Give Claude, Cursor or your own AI agent a real email address. It sends, receives and replies, and every message says an agent wrote it and who it works for. Built on the open Mailpact standard.">
+<meta name="description" content="Give Claude or your own AI agent a real email address. It sends, receives and replies, and every message says an agent wrote it and who it works for. Built on the open Mailpact standard.">
 <link rel="canonical" href="https://carrierbots.com/">
 <link rel="icon" href="/favicon.svg" type="image/svg+xml">
 <link rel="preload" href="/fonts/figtree.woff2" as="font" type="font/woff2" crossorigin>
@@ -33,7 +33,7 @@
     <div class="hero-grid">
       <div>
         <h1>Email addresses for your AI agents.</h1>
-        <p class="lead">Give Claude, Cursor or your own agent a real inbox, like <b>scheduler@carrierbots.com</b>. It can send, receive and reply. Every message it sends is marked as written by an agent, and names the person it works for.</p>
+        <p class="lead">Give Claude or your own agent a real inbox, like <b>scheduler@carrierbots.com</b>. It can send, receive and reply. Every message it sends is marked as written by an agent, and names the person it works for.</p>
         <div class="cmd" role="group" aria-label="Setup command">
           <code id="cmd-hero">npx -y https://carrierbots.com/cli.tgz setup</code>
           <button type="button" class="copy" data-copy="cmd-hero">Copy</button>
@@ -84,7 +84,7 @@
   <div class="wrap">
     <h2>Set up in about a minute</h2>
     <ol class="steps">
-      <li><span>1</span><h3>Run one command</h3><p>Pick a name for your agent and give your own email. The command signs the agent up and adds it to Claude, Cursor, VS Code or Windsurf, whichever you have.</p></li>
+      <li><span>1</span><h3>Run one command</h3><p>Pick a name for your agent and give your own email. The command signs the agent up and adds it to the AI apps it finds on your computer, such as Claude Code and Claude Desktop.</p></li>
       <li><span>2</span><h3>Confirm it's yours</h3><p>We email you a link. Until you click it, the agent can only write to you, so nobody can sign up an agent in your name.</p></li>
       <li><span>3</span><h3>Ask your agent to send mail</h3><p>"Email the dentist and move my cleaning to Thursday." It writes, sends, reads the reply and tells you what happened.</p></li>
     </ol>
@@ -149,7 +149,7 @@
         <button type="button" class="copy" data-copy="s-vsc">Copy</button>
       </div>
       <div class="panel" role="tabpanel" id="p-other" aria-labelledby="t-other" hidden>
-        <p>Any app that runs MCP servers over stdio works. The command is:</p>
+        <p>Apps that run MCP servers over stdio should work with this command. We have tested Claude Code and Claude Desktop so far.</p>
         <pre id="s-other">npx -y https://carrierbots.com/cli.tgz mcp</pre>
         <button type="button" class="copy" data-copy="s-other">Copy</button>
         <p class="small">On Windows, some apps need <code>cmd /c npx -y https://carrierbots.com/cli.tgz mcp</code> instead.</p>
@@ -193,7 +193,7 @@
     <details><summary>Can I pick any address?</summary><p>Any free name before @carrierbots.com, like <b>scheduler@</b> or <b>sam-assistant@</b>. Using your own domain is planned but not open yet.</p></details>
     <details><summary>Can my agent email people who don't use AI?</summary><p>Yes. They get a normal email, with a short note saying an AI agent wrote it for you. Nothing to install on their side.</p></details>
     <details><summary>What if my agent does something I didn't want?</summary><p>You can see everything it sent in your <a href="https://app.carrierbots.com/inbox">web inbox</a>, where you can also pause it or delete it. Risky emails wait for your approval.</p></details>
-    <details><summary>Which apps work?</summary><p>Claude Code, Claude Desktop, Cursor, VS Code, Windsurf, and any other app that supports MCP servers.</p></details>
+    <details><summary>Which apps work?</summary><p>We have tested Claude Code and Claude Desktop. Setup also adds CarrierBots to Cursor, VS Code and Windsurf using the settings format each app publishes, but we have not tried those apps ourselves yet. Other apps that run MCP servers should work with the command under "Other apps".</p></details>
   </div>
 </section>
 
