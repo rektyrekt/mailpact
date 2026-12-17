@@ -46,6 +46,7 @@
   addEventListener("hashchange", fromHash);
 
   const form = document.getElementById("wl");
+  if (form) {
   const msg = document.getElementById("wl-msg");
   const input = document.getElementById("wl-email");
   form.addEventListener("submit", async (e) => {
@@ -83,4 +84,5 @@
       btn.disabled = false;
     }
   });
+  }
 }

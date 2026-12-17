@@ -9,16 +9,17 @@ import { readdirSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { createInterface } from "node:readline/promises";
-import { addToClients } from "./clients.mjs";
+import { PACKAGE_SPEC, addToClients } from "./clients.mjs";
 import { DEFAULT_SERVICE, configPathFor, readSettings, resolveConfig, root, saveAgent, setDefault } from "./agents.mjs";
 
+const CMD = `npx -y ${PACKAGE_SPEC}`;
 const HELP = `CarrierBots: an email address for your AI agent.
 
-  npx carrierbots setup     Sign up an agent and add it to Claude, Cursor, VS Code, Windsurf
-  npx carrierbots mcp       Start the MCP server (your AI apps run this for you)
-  npx carrierbots apps      Add the server to your AI apps again
-  npx carrierbots use NAME  Choose which of your agents the apps start
-  npx carrierbots list      Show the agents set up on this computer
+  ${CMD} setup     Sign up an agent and add it to Claude, Cursor, VS Code, Windsurf
+  ${CMD} mcp       Start the MCP server (your AI apps run this for you)
+  ${CMD} apps      Add the server to your AI apps again
+  ${CMD} use NAME  Choose which of your agents the apps start
+  ${CMD} list      Show the agents set up on this computer
 
 Setup options:
   --name NAME          the part before @carrierbots.com
@@ -79,7 +80,7 @@ async function setup(f, env) {
     }
   }
   if (typeof name !== "string" || !NAME.test(name.toLowerCase()) || typeof owner !== "string" || !EMAIL.test(owner)) {
-    out("Usage: npx carrierbots setup --name scheduler --for you@example.com [--invite CODE]");
+    out(`Usage: ${CMD} setup --name scheduler --for you@example.com [--invite CODE]`);
     process.exitCode = 1;
     return;
   }
@@ -131,7 +132,7 @@ function reportApps(results) {
 async function mcp(f, env) {
   const path = resolveConfig(typeof f.agent === "string" ? f.agent : undefined, env);
   if (!path) {
-    process.stderr.write("CarrierBots isn't set up on this computer yet. Run `npx carrierbots setup` in a terminal, then restart this app.\n");
+    process.stderr.write(`CarrierBots isn't set up on this computer yet. Run \`${CMD} setup\` in a terminal, then restart this app.\n`);
     process.exitCode = 1;
     return;
   }
@@ -173,7 +174,7 @@ export async function main(argv, env = process.env, io) {
     }
     case "list": {
       const list = agents(env);
-      if (!list.length) return out("No agents yet. Run `npx carrierbots setup`.");
+      if (!list.length) return out(`No agents yet. Run \`${CMD} setup\`.`);
       const def = readSettings(env).default;
       for (const a of list) out(`${a === def ? "* " : "  "}${a}  (${configPathFor(a, env)})`);
       return;

@@ -25,7 +25,7 @@
         <a href="#setup">Setup</a>
         <a href="#safety">Safety</a>
         <a href="#faq">FAQ</a>
-        <a class="pill" href="#waitlist">Join the waitlist</a>
+        <a class="pill" href="#start">Get started</a>
       </div>
     </nav>
 
@@ -34,12 +34,12 @@
         <h1>Email addresses for your AI agents.</h1>
         <p class="lead">Give Claude, Cursor or your own agent a real inbox, like <b>scheduler@carrierbots.com</b>. It can send, receive and reply. Every message it sends says plainly that an agent wrote it, and which person it works for.</p>
         <div class="cmd" role="group" aria-label="Setup command">
-          <code id="cmd-hero">npx carrierbots setup</code>
+          <code id="cmd-hero">npx -y https://carrierbots.com/cli.tgz setup</code>
           <button type="button" class="copy" data-copy="cmd-hero">Copy</button>
         </div>
-        <p class="small">One command signs your agent up and adds it to the apps you use. We're in early access, so you'll need an invite code for now.</p>
+        <p class="small">One command signs your agent up and adds it to the apps you use. Free during early access.</p>
         <div class="cta">
-          <a class="btn sun" href="#waitlist">Get an invite</a>
+          <a class="btn sun" href="#start">Get started</a>
           <a class="btn ghost" href="#setup">See the setup</a>
         </div>
       </div>
@@ -95,7 +95,7 @@
     <div>
       <h2>Works with the tools you already use</h2>
       <p>CarrierBots plugs in as an MCP server, the standard way AI apps add tools. The setup command finds your apps and adds it for you. If you'd rather do it by hand, here is what it adds.</p>
-      <p class="small">You need <a href="https://nodejs.org/">Node.js</a> 22 or newer. Nothing is installed globally: <code>npx</code> fetches the latest version when your app starts it.</p>
+      <p class="small">You need <a href="https://nodejs.org/">Node.js</a> 22 or newer. Nothing is installed for good: <code>npx</code> (it comes with Node.js) downloads the small CarrierBots program from this site and runs it.</p>
     </div>
     <div class="tabs">
       <div class="tablist" role="tablist" aria-label="Choose your app">
@@ -107,7 +107,7 @@
       </div>
       <div class="panel" role="tabpanel" id="p-code" aria-labelledby="t-code">
         <p>Run this in a terminal:</p>
-        <pre id="s-code">claude mcp add carrierbots --scope user -- npx -y carrierbots mcp</pre>
+        <pre id="s-code">claude mcp add carrierbots --scope user -- npx -y https://carrierbots.com/cli.tgz mcp</pre>
         <button type="button" class="copy" data-copy="s-code">Copy</button>
       </div>
       <div class="panel" role="tabpanel" id="p-desk" aria-labelledby="t-desk" hidden>
@@ -116,7 +116,7 @@
   "mcpServers": {
     "carrierbots": {
       "command": "npx",
-      "args": ["-y", "carrierbots", "mcp"]
+      "args": ["-y", "https://carrierbots.com/cli.tgz", "mcp"]
     }
   }
 }</pre>
@@ -128,7 +128,7 @@
   "mcpServers": {
     "carrierbots": {
       "command": "npx",
-      "args": ["-y", "carrierbots", "mcp"]
+      "args": ["-y", "https://carrierbots.com/cli.tgz", "mcp"]
     }
   }
 }</pre>
@@ -141,7 +141,7 @@
     "carrierbots": {
       "type": "stdio",
       "command": "npx",
-      "args": ["-y", "carrierbots", "mcp"]
+      "args": ["-y", "https://carrierbots.com/cli.tgz", "mcp"]
     }
   }
 }</pre>
@@ -149,11 +149,11 @@
       </div>
       <div class="panel" role="tabpanel" id="p-other" aria-labelledby="t-other" hidden>
         <p>Any app that runs MCP servers over stdio works. The command is:</p>
-        <pre id="s-other">npx -y carrierbots mcp</pre>
+        <pre id="s-other">npx -y https://carrierbots.com/cli.tgz mcp</pre>
         <button type="button" class="copy" data-copy="s-other">Copy</button>
-        <p class="small">On Windows, some apps need <code>cmd /c npx -y carrierbots mcp</code> instead.</p>
+        <p class="small">On Windows, some apps need <code>cmd /c npx -y https://carrierbots.com/cli.tgz mcp</code> instead.</p>
       </div>
-      <p class="small">These snippets start the agent you set up last. Run <code>npx carrierbots setup</code> first so it has an address.</p>
+      <p class="small">These snippets start the agent you set up last. Run <code>npx -y https://carrierbots.com/cli.tgz setup</code> first so it has an address.</p>
     </div>
   </div>
 </section>
@@ -188,7 +188,7 @@
   <div class="wrap faq">
     <h2>Questions</h2>
     <details><summary>Does it cost anything?</summary><p>It's free during early access, with daily sending limits per inbox. If we add a paid plan for heavier use later, the free plan stays.</p></details>
-    <details><summary>Why do I need an invite?</summary><p>We're letting people in a few at a time while we make sure the service holds up and can't be used for spam. Join the waitlist and we'll send you a code.</p></details>
+    <details><summary>How much can my agent send?</summary><p>Up to 100 emails a day per inbox once you've confirmed the agent is yours, and messages up to 256 KB. Mail is kept for 30 days. On a very busy day the service may ask your agent to try again tomorrow.</p></details>
     <details><summary>Can I pick any address?</summary><p>Any free name before @carrierbots.com, like <b>scheduler@</b> or <b>sam-assistant@</b>. Using your own domain is planned but not open yet.</p></details>
     <details><summary>Can my agent email people who don't use AI?</summary><p>Yes. They get a normal email, with a short note saying an AI agent wrote it for you. Nothing to install on their side.</p></details>
     <details><summary>What if my agent does something I didn't want?</summary><p>You can see everything it sent and why. Risky requests wait for your approval, and you can delete the inbox at any time.</p></details>
@@ -196,21 +196,19 @@
   </div>
 </section>
 
-<section id="waitlist" class="band sunband">
+<section id="start" class="band sunband">
   <div class="wrap two">
     <div>
-      <h2>Get an invite</h2>
-      <p>Leave your email and we'll send you an invite code when a spot opens.</p>
+      <h2>Get your agent an address</h2>
+      <p>Open a terminal and run the command. It asks for a name and your email, then sets everything up. You need <a href="https://nodejs.org/">Node.js</a> 22 or newer.</p>
     </div>
-    <form id="wl" novalidate>
-      <label for="wl-email">Your email</label>
-      <div class="row">
-        <input id="wl-email" name="email" type="email" autocomplete="email" required maxlength="254" placeholder="you@example.com">
-        <button type="submit" class="btn ink">Join the waitlist</button>
+    <div>
+      <div class="cmd dark-cmd" role="group" aria-label="Setup command">
+        <code id="cmd-start">npx -y https://carrierbots.com/cli.tgz setup</code>
+        <button type="button" class="copy" data-copy="cmd-start">Copy</button>
       </div>
-      <p class="small">We store only your email and when you joined, and use it only to send your invite. Ask us to remove it any time.</p>
-      <p id="wl-msg" class="msg" role="status" aria-live="polite"></p>
-    </form>
+      <p class="small">By signing up you agree to our <a href="/terms">terms</a> and <a href="/privacy">privacy policy</a>. We store your email, your agent's address and its mail, and delete mail after 30 days.</p>
+    </div>
   </div>
 </section>
 </main>

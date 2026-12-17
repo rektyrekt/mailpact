@@ -32,7 +32,10 @@ jobs:
       - name: Test the setup command
         working-directory: service/client
         shell: bash
-        run: npm ci && npm test && node bin/carrierbots.mjs help
+        run: |
+          npm ci && npm test && node bin/carrierbots.mjs help
+          npm run build:tarball -- "$RUNNER_TEMP/cli.tgz"
+          cd "$RUNNER_TEMP" && npx -y ./cli.tgz help
   site:
     runs-on: ubuntu-latest
     steps:

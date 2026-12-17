@@ -17,7 +17,8 @@
     "node": ">=22"
   },
   "scripts": {
-    "test": "node --test"
+    "test": "node --test",
+    "build:tarball": "node scripts/build-tarball.mjs"
   },
   "homepage": "https://carrierbots.com",
   "repository": {
@@ -36,5 +37,8 @@
   "dependencies": {
     "@modelcontextprotocol/sdk": "^1.32.2",
     "mailpact-mcp": "file:../../mcp-server"
+  },
+  "devDependencies": {
+    "esbuild": "^0.25.0"
   }
 }

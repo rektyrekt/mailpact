@@ -7,9 +7,16 @@ import { dirname, join } from "node:path";
 
 export const SERVER_NAME = "carrierbots";
 
+/**
+ * What `npx` should fetch. The setup command is served from the homepage as a
+ * self-contained npm tarball, so it needs no npm registry account. Once it is
+ * on the registry, CARRIERBOTS_PACKAGE=carrierbots (or a new default) switches to it.
+ */
+export const PACKAGE_SPEC = process.env.CARRIERBOTS_PACKAGE ?? "https://carrierbots.com/cli.tgz";
+
 /** The command an app runs to start the server. Windows apps need cmd /c to find npx. */
 export function serverCommand(platform = process.platform) {
-  const args = ["-y", "carrierbots", "mcp"];
+  const args = ["-y", PACKAGE_SPEC, "mcp"];
   return platform === "win32" ? { command: "cmd", args: ["/c", "npx", ...args] } : { command: "npx", args };
 }
 

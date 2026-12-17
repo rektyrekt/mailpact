@@ -23,7 +23,7 @@ test("adds the server only to apps that are installed, keeping other servers", (
   assert.equal(by.windsurf, "absent");
   const cursor = JSON.parse(readFileSync(join(home, ".cursor", "mcp.json"), "utf8"));
   assert.deepEqual(cursor.mcpServers.other, { command: "x" });
-  assert.deepEqual(cursor.mcpServers.carrierbots, { command: "npx", args: ["-y", "carrierbots", "mcp"] });
+  assert.deepEqual(cursor.mcpServers.carrierbots, { command: "npx", args: ["-y", "https://carrierbots.com/cli.tgz", "mcp"] });
   assert.ok(readFileSync(join(home, ".cursor", "mcp.json.bak"), "utf8").includes("other"));
   const vsc = JSON.parse(readFileSync(join(home, ".config", "Code", "User", "mcp.json"), "utf8"));
   assert.equal(vsc.servers.carrierbots.type, "stdio");
@@ -40,7 +40,7 @@ test("never rewrites a config it can't parse", () => {
 });
 
 test("Windows uses cmd /c and the APPDATA paths", () => {
-  assert.deepEqual(serverCommand("win32"), { command: "cmd", args: ["/c", "npx", "-y", "carrierbots", "mcp"] });
+  assert.deepEqual(serverCommand("win32"), { command: "cmd", args: ["/c", "npx", "-y", "https://carrierbots.com/cli.tgz", "mcp"] });
   const desk = jsonClients({ home: "C:\\Users\\a", platform: "win32", env: { APPDATA: "C:\\Users\\a\\AppData\\Roaming" } }).find((c) => c.id === "claude-desktop");
   assert.match(desk.file, /Roaming.Claude.claude_desktop_config\.json$/);
 });
@@ -50,7 +50,7 @@ test("Claude Code is added with its own command, at user scope", () => {
   const run = (cmd, args) => (calls.push([cmd, ...args].join(" ")), { status: 0, stdout: "" });
   const r = addToClients({ home: tmp(), platform: "darwin", env: {}, only: ["claude-code"], run });
   assert.equal(r[0].status, "added");
-  assert.ok(calls.includes("claude mcp add carrierbots --scope user -- npx -y carrierbots mcp"));
+  assert.ok(calls.includes("claude mcp add carrierbots --scope user -- npx -y https://carrierbots.com/cli.tgz mcp"));
 });
 
 test("saves secrets with private permissions and picks the default agent", () => {
