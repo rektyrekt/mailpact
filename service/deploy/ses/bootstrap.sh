@@ -11,7 +11,7 @@
 #      (OpenID Connect), so no AWS password or long-lived key is ever copied
 #      into GitHub.
 #   2. Creates the role "carrierbots-github-setup". Only workflows that run
-#      from the main branch of rektyrekt/mailpact can use it, and it may only
+#      from the main branch of rektyrekt/carrierbots can use it, and it may only
 #      set up the SES pieces CarrierBots needs (names starting "carrierbots-").
 #   3. Creates the user "carrierbots-worker" that the live service signs in
 #      as. Its permissions are fixed here: send mail, register customer
@@ -22,7 +22,7 @@
 # Safe to run again.
 set -euo pipefail
 
-REPO="rektyrekt/mailpact"
+REPO="rektyrekt/carrierbots"
 ROLE="carrierbots-github-setup"
 REGION="us-east-1"
 ACCT=$(aws sts get-caller-identity --query Account --output text)
@@ -83,7 +83,7 @@ if aws iam get-role --role-name "$ROLE" >/dev/null 2>&1; then
   aws iam update-assume-role-policy --role-name "$ROLE" --policy-document "$TRUST"
 else
   aws iam create-role --role-name "$ROLE" --assume-role-policy-document "$TRUST" \
-    --description "GitHub Actions (rektyrekt/mailpact, main branch only) sets up SES for CarrierBots" >/dev/null
+    --description "GitHub Actions (rektyrekt/carrierbots, main branch only) sets up SES for CarrierBots" >/dev/null
 fi
 aws iam put-role-policy --role-name "$ROLE" --policy-name carrierbots-ses-setup --policy-document "$POLICY"
 

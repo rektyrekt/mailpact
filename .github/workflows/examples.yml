@@ -1,13 +1,14 @@
 name: Example agents
 
-# Runs examples/agents/try-it-locally.mjs, so the getting-started guide keeps working.
+# Checks that the example agents still load against the current library.
+# (The full local run needs a mail service; it runs in the CarrierBots repo.)
 
 on:
   push:
     branches: [main]
-    paths: ["examples/agents/**", "lib/typescript/**", "service/**", ".github/workflows/examples.yml"]
+    paths: ["examples/agents/**", "lib/typescript/**", ".github/workflows/examples.yml"]
   pull_request:
-    paths: ["examples/agents/**", "lib/typescript/**", "service/**", ".github/workflows/examples.yml"]
+    paths: ["examples/agents/**", "lib/typescript/**", ".github/workflows/examples.yml"]
 
 permissions:
   contents: read
@@ -23,14 +24,13 @@ jobs:
           cache: npm
           cache-dependency-path: |
             lib/typescript/package-lock.json
-            service/package-lock.json
             examples/agents/package-lock.json
       - name: Build the reference library
         working-directory: lib/typescript
         run: npm ci && npm run build
-      - name: Build the service
-        working-directory: service
-        run: npm ci && npm run build
-      - name: Run the example agents
+      - name: The example agents load
         working-directory: examples/agents
-        run: npm ci && npm run try
+        run: |
+          npm ci
+          for f in *.mjs; do node --check "$f"; done
+          node -e 'Promise.all(["./inbox.mjs","./scheduler.mjs","./assistant.mjs"].map(f=>import(f))).then(()=>console.log("all load"))'

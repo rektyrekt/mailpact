@@ -34,7 +34,6 @@ On top of that, Mailpact adds four layers:
 | [`docs/`](docs/) | Hosting notes for the vocabulary and the future mailpact.org domain |
 | [`lib/typescript/`](lib/typescript/) | Reference library (TypeScript): compose, sign, parse and verify Mailpact email |
 | [`mcp-server/`](mcp-server/) | MCP server: lets any MCP-capable AI agent send, read and verify Mailpact email through any inbox |
-| [`service/`](service/) | Prototype email service for AI agents: custom addresses, bring-your-own-domain, daily limits and abuse basics, speaking Mailpact (local only for now) |
 
 Still to come: JSON Schemas and a conformance test suite.
 

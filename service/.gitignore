@@ -1,5 +1,0 @@
-node_modules/
-dist/
-.mailpact-service/
-.wrangler/
-.dev.vars

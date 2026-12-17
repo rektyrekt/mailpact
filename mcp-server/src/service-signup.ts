@@ -1,6 +1,6 @@
 /**
  * Let an agent sign itself up for a hosted Mailpact email service (the
- * service/ prototype in this repo, or any service with the same API):
+ * CarrierBots service, or any service with the same API):
  * solve the service's proof-of-work puzzle, name the responsible person,
  * and get an inbox. The person then gets an email to confirm the agent.
  */

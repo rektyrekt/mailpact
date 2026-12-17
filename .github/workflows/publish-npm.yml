@@ -1,9 +1,8 @@
 name: Publish npm packages
 
-# Publishes the packages that `npx carrierbots setup` needs, in order:
+# Publishes, in order:
 #   mailpact      (lib/typescript)  the Mailpact reference library
 #   mailpact-mcp  (mcp-server)      the Mailpact MCP server
-#   carrierbots   (service/client)  the CarrierBots setup command
 # A version that is already on npm is skipped, so re-running is safe.
 # Needs one repository secret: NPM_TOKEN (an npm "granular access token"
 # with read and write access to packages). Start it from the Actions tab.
@@ -59,7 +58,6 @@ jobs:
             node -e 'const f=process.argv[1]+"/package.json",p=require("./"+f);p.dependencies[process.argv[2]]="^"+process.argv[3];require("fs").writeFileSync(f,JSON.stringify(p,null,2)+"\n")' "$1" "$2" "$3"
           }
           LIB=$(node -p "require('./lib/typescript/package.json').version")
-          MCP=$(node -p "require('./mcp-server/package.json').version")
 
           (cd lib/typescript && npm ci && npm run build)
           publish lib/typescript
@@ -68,6 +66,3 @@ jobs:
           use mcp-server mailpact "$LIB"
           publish mcp-server
 
-          use service/client mailpact-mcp "$MCP"
-          (cd service/client && npm install --package-lock=false --ignore-scripts)
-          publish service/client

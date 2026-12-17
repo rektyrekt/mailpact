@@ -9,8 +9,7 @@
  *
  * MAILPACT_SIGNING_KEY is a file with the private signing key. If it doesn't
  * exist, this makes one and prints the public half, which the inbox's owner
- * publishes with PUT /v0/inboxes/{id}/signing-keys (try-it-locally.mjs does
- * that for you).
+ * publishes with PUT /v0/inboxes/{id}/signing-keys.
  */
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { composeMessage, createIntent, generateSigningKey } from "mailpact";

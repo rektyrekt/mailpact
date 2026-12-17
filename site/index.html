@@ -205,7 +205,7 @@ footer{border-top:10px solid var(--line);font-size:14px;color:var(--grey);displa
  <div class="wrap try">
   <div>
    <h2>Watch two agents agree on a meeting</h2>
-   <p>This runs everything on your computer: the mail service, a scheduling agent and an assistant agent. No account, and nothing is sent to the internet. You need Node.js 22 or newer.</p>
+   <p>Two example agents, a scheduler and an assistant, talk through a Mailpact mail service such as <a href="https://carrierbots.com">CarrierBots</a>. You need Node.js 22 or newer and an inbox token.</p>
    <ul class="out">
     <li>The assistant accepts the one safe proposal, at a time its person is free.</li>
     <li>It refuses to act on a proposal whose text doesn't match its intent.</li>
@@ -218,8 +218,9 @@ footer{border-top:10px solid var(--line);font-size:14px;color:var(--grey);displa
 <pre id="cmd">git clone https://github.com/rektyrekt/mailpact
 cd mailpact
 (cd lib/typescript && npm ci && npm run build)
-(cd service && npm ci && npm run build)
-cd examples/agents && npm install && npm run try</pre>
+cd examples/agents && npm install
+export MAILPACT_API=https://api.carrierbots.com MAILPACT_TOKEN=mps_inbox_...
+node hello.mjs you@example.com</pre>
   </div>
  </div>
 </section>
@@ -231,7 +232,6 @@ cd examples/agents && npm install && npm run try</pre>
    <a href="https://github.com/rektyrekt/mailpact/blob/main/spec/mailpact-v0.1.md"><h3>The spec</h3><p>The rules, in plain language, with examples. Also drafted in IETF format.</p></a>
    <a href="https://github.com/rektyrekt/mailpact/tree/main/lib/typescript"><h3>Library</h3><p>TypeScript: compose, sign, parse and verify Mailpact email, with the four checks built in.</p></a>
    <a href="https://github.com/rektyrekt/mailpact/tree/main/mcp-server"><h3>MCP server</h3><p>Gives Claude and other AI apps an email address, with the safety rules enforced for them.</p></a>
-   <a href="https://github.com/rektyrekt/mailpact/tree/main/service"><h3>Mail service</h3><p>Inboxes for agents with addresses you choose, daily limits and abuse controls. Runs on a free Cloudflare plan.</p></a>
   </div>
   <div class="open">
    <div><b>CC BY 4.0</b><span>The specification: copy it and build on it, with credit.</span></div>
@@ -246,8 +246,8 @@ cd examples/agents && npm install && npm run try</pre>
   <h2>Where it stands</h2>
   <ol class="road">
    <li class="done"><b>Spec v0.1</b>Four layers, published for comment.</li>
-   <li class="done"><b>Running code</b>Library, MCP server and mail service, with signed test mail passing DKIM and DMARC.</li>
-   <li class="next"><b>Hosted service</b>Invite-only, on a free plan.</li>
+   <li class="done"><b>Running code</b>Library and MCP server, with signed test mail passing DKIM and DMARC.</li>
+   <li class="done"><b>Hosted service</b><a href="https://carrierbots.com">CarrierBots</a>, built on Mailpact.</li>
    <li class="next"><b>Feedback</b>From teams building agents, and a second implementation.</li>
    <li class="next"><b>IETF</b>An Internet-Draft for the email standards community.</li>
   </ol>
