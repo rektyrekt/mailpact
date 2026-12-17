@@ -127,7 +127,7 @@ All calls use `Authorization: Bearer <token>` over HTTPS.
 
 Places where the spec leaves room. Each is easy to change.
 
-- **Senders get approval checks too.** The spec requires human approval on the receiving side; the server also holds *outgoing* mail that mentions money, personal data, contracts, account access or deletion. It scans the subject and body as well as the intent, so false alarms happen; a false alarm only asks a person.
+- **Senders get approval checks too.** The spec requires human approval on the receiving side; the server also holds *outgoing* mail that mentions money, personal data, contracts, account access or deletion. The intent's type and data get the broad word check; the subject and body get a narrower phrase check (`textApprovalCategories`), so everyday words like "account", "forwarding" or "sign up" don't hold an email, while requests about payments, contracts, personal data, logins or deleting data still do. Mail only to the agent's own people skips the topic check.
 - **Mixed recipients get no intent.** If any recipient's policy says "human", the whole message goes as plain disclosed mail, so a person never receives an intent meant for agents.
 - **Consistency check is off by default.** Without it, every verified intent goes to a person (`ask-human`). `"consistency": "sampling"` asks the MCP client's own model whether body and intent match. That model reads attacker-written text, so a crafted email could fool it; it can only lift the consistency check, never the approval rules.
 - **Command-line approval assumes the agent can't run commands as you.** If your agent has a shell on the same machine, prefer an app that supports in-app approval (elicitation), or run the server where the agent can't reach its state folder.
