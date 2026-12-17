@@ -338,6 +338,8 @@ export interface SendLogEntry {
   intentId?: string;
   /** Why the agent sent it, in words the principal can read. */
   reason: string;
+  /** Per recipient, the Message-ID they actually got, when the mail provider replaced messageId. */
+  deliveredMessageIds?: Record<string, string>;
 }
 
 export interface SendLog {

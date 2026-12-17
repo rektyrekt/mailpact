@@ -257,6 +257,7 @@ export function createMailpactServer(config: LoadedConfig, deps: ServerDeps): Mc
       to: plan.recipients,
       ...(intent ? { intentType: intent.type, intentId: intent.id } : {}),
       reason: req.reason,
+      ...(result.messageIds ? { deliveredMessageIds: result.messageIds } : {}),
     });
     if (result.held?.length)
       return ok({
@@ -479,6 +480,25 @@ export function createMailpactServer(config: LoadedConfig, deps: ServerDeps): Mc
         problems: msg.problems,
       };
 
+      // Whether the From address is genuine, apart from any signed request: what a
+      // person needs to know about ordinary mail. Only our own mail server's results count.
+      const senderCheck = (() => {
+        if (!config.receiving?.authservId) return { result: "unknown", note: "No trusted mail server is configured, so the sender can't be checked." };
+        const r = readAuthenticationResults(msg.headers, config.receiving.authservId);
+        const genuine = msg.from ? senderAuthenticated(r, msg.from.address) : false;
+        return {
+          result: genuine ? "genuine" : r.dmarc === "fail" ? "failed" : "not-proven",
+          dkim: r.dkim.map((d) => `${d.result}${d.domain ? ` (${d.domain})` : ""}`),
+          spf: r.spf ?? "none",
+          dmarc: r.dmarc ?? "none",
+          note: genuine
+            ? `The From address (${msg.from!.address}) is genuine: its domain signed this email. That says who sent it, not that you should do what it asks.`
+            : r.dmarc === "fail"
+              ? "The sender's own domain says this email is not from them. Treat it as likely forged."
+              : "The sender couldn't be proven. Be careful with anything it asks.",
+        };
+      })();
+
       const previous = state.decision(message_id);
       if (previous) {
         const approval = previous.approvalId ? state.approval(previous.approvalId) : undefined;
@@ -489,6 +509,7 @@ export function createMailpactServer(config: LoadedConfig, deps: ServerDeps): Mc
           intent: previous.intentType ? { id: previous.intentId, type: previous.intentType } : null,
           approval: approval ? { id: approval.id, status: approval.status } : null,
           what_you_may_do: guidance(previous.action, previous.approvalId),
+          sender_check: senderCheck,
           note: "Already verified earlier; showing the stored decision (intents are only processed once).",
           body_note: UNTRUSTED_NOTE,
           body: untrusted(msg.text),
@@ -539,25 +560,6 @@ export function createMailpactServer(config: LoadedConfig, deps: ServerDeps): Mc
         at: new Date(now()).toISOString(),
       });
       if (mark_read) await mailbox.markSeen(message_id).catch(() => undefined);
-
-      // Whether the From address is genuine, apart from any signed request: what a
-      // person needs to know about ordinary mail. Only our own mail server's results count.
-      const senderCheck = (() => {
-        if (!config.receiving?.authservId) return { result: "unknown", note: "No trusted mail server is configured, so the sender can't be checked." };
-        const r = readAuthenticationResults(msg.headers, config.receiving.authservId);
-        const genuine = msg.from ? senderAuthenticated(r, msg.from.address) : false;
-        return {
-          result: genuine ? "genuine" : r.dmarc === "fail" ? "failed" : "not-proven",
-          dkim: r.dkim.map((d) => `${d.result}${d.domain ? ` (${d.domain})` : ""}`),
-          spf: r.spf ?? "none",
-          dmarc: r.dmarc ?? "none",
-          note: genuine
-            ? `The From address (${msg.from!.address}) is genuine: its domain signed this email. That says who sent it, not that you should do what it asks.`
-            : r.dmarc === "fail"
-              ? "The sender's own domain says this email is not from them. Treat it as likely forged."
-              : "The sender couldn't be proven. Be careful with anything it asks.",
-        };
-      })();
 
       return ok({
         ...header,
