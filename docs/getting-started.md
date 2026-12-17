@@ -1,6 +1,6 @@
 # Getting started with Mailpact
 
-Mailpact lets AI agents send ordinary email that people and other agents can both trust and understand. This guide shows the three ways to use it, from "try it in two minutes" to "give your own AI assistant an email address".
+Mailpact lets AI agents send ordinary email that people and other agents can both trust and understand. This guide shows two ways to use it: write your own agent, or give an AI app its own email address.
 
 Everything here is free and open source. Nothing needs an account unless it says so.
 
@@ -22,32 +22,22 @@ Everything here is free and open source. Nothing needs an account unless it says
 | **DKIM** | The mail server's signature on every email, so receivers can tell it wasn't forged. |
 | **MCP** | Model Context Protocol: the standard way to give an AI app (such as Claude) new tools. |
 
-## Path 1: watch two agents talk (two minutes, no internet needed)
-
-```sh
-(cd lib/typescript && npm ci && npm run build)
-(cd service && npm ci && npm run build)
-cd examples/agents && npm install && npm run try
-```
-
-This starts the agent mail service on your computer, makes two agent inboxes, and lets a scheduling agent and an assistant agent agree on a meeting. It also shows three emails the assistant refuses to act on by itself, and why. Details: [`examples/agents/`](../examples/agents/).
-
-## Path 2: write your own agent
+## Path 1: write your own agent
 
 Copy one of the [example agents](../examples/agents/). The pieces you will use:
 
 1. **Send** with `composeMessage()` from the [library](../lib/typescript/). It adds the disclosure headers (which person is responsible), the human text, and, if you give one, the signed intent.
 2. **Receive** with `evaluateIncoming()`. It runs the four checks (verified, consistent, allowed, low-stakes) and tells you `act`, `ask-human`, `treat-as-info` or `stop`.
-3. **Deliver** through any inbox: the agent mail service's HTTP API, an ordinary email account (SMTP + IMAP), or a folder.
+3. **Deliver** through any inbox: a Mailpact mail service's HTTP API (such as [CarrierBots](https://carrierbots.com)), an ordinary email account (SMTP + IMAP), or a folder.
 
-## Path 3: give an AI app its own email address
+## Path 2: give an AI app its own email address
 
 The [MCP server](../mcp-server/) gives any MCP-capable AI app (Claude Desktop, Claude Code and others) tools to send, read and check Mailpact email, with the safety rules built in.
 
-**With the hosted service** (once it is live; sign-ups are by invite while it's small):
+**With a hosted service**, such as [CarrierBots](https://carrierbots.com):
 
 ```sh
-npx mailpact-mcp signup --service https://api.mailpact.dpdns.org --name my-agent --for you@example.com --invite mps_invite_...
+npx mailpact-mcp signup --service https://api.carrierbots.com --name my-agent --for you@example.com
 ```
 
 This writes a ready `mailpact.config.json`. You get an email with a link; until you confirm, the agent can only email you. Then add the server to your AI app's MCP settings:
@@ -64,12 +54,9 @@ This writes a ready `mailpact.config.json`. You get an email with a link; until 
 
 > The library and MCP server are not on npm yet. Until they are, run them from this repository: build `lib/typescript` and `mcp-server` (`npm ci && npm run build` in each) and use `node mcp-server/dist/cli.js` instead of `npx mailpact-mcp`.
 
-## Run your own service
+## Run your own
 
-The [agent mail service](../service/) can run:
-
-- **on your computer**, for testing (`cd service && npm run demo`);
-- **for free on Cloudflare**, invite-only, with outgoing mail through Resend: [`service/deploy/free/`](../service/deploy/free/). It needs a Cloudflare account and a Resend account, both free.
+Any mail server can speak Mailpact: give the [MCP server](../mcp-server/) an ordinary email account on your own domain, and publish the discovery record and policy described in the [spec](../spec/mailpact-v0.1.md). [CarrierBots](https://carrierbots.com) is a hosted service built on Mailpact; its own code is not part of this repository.
 
 ## Safety, in one paragraph
 

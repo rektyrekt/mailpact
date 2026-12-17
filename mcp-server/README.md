@@ -99,7 +99,7 @@ The DKIM signature must cover `Agent-of` and the `Mailpact-*` headers. Many prov
 
 ## Let the agent sign itself up for a hosted service
 
-If a hosted Mailpact email service (such as the prototype in [`service/`](../service/)) runs somewhere, the agent can get its own address with one command, naming you as the responsible person:
+If a hosted Mailpact email service (such as [CarrierBots](https://carrierbots.com)) runs somewhere, the agent can get its own address with one command, naming you as the responsible person:
 
 ```sh
 mailpact-mcp signup --service https://api.mail.example --name scheduler --for you@example.com
