@@ -64,3 +64,15 @@ describe("waitlist", () => {
     expect((await join("e@people.test", "198.51.100.6")).status).toBe(201);
   });
 });
+
+describe("waitlist at the Worker's front door", () => {
+  it("a rate-limited answer still carries CORS for the site, so the page can say 'try later'", async () => {
+    const { gate } = await import("../src/worker-gate.js");
+    const env = { SIGNUP_LIMIT: { limit: async () => ({ success: false }) }, MPS_SITE_ORIGINS: `${SITE},https://www.carrierbots.example` };
+    const req = (origin: string) => new Request("https://api.example.test/v0/waitlist", { method: "POST", headers: { origin, "cf-connecting-ip": "198.51.100.9" } });
+    const ok = await gate(req(SITE), env);
+    expect(ok?.status).toBe(429);
+    expect(ok?.headers.get("access-control-allow-origin")).toBe(SITE);
+    expect((await gate(req("https://evil.example"), env))?.headers.get("access-control-allow-origin")).toBeNull();
+  });
+});

@@ -35,11 +35,15 @@
     });
   });
   // Open the tab for the visitor's app if they came from a link like #setup-cursor.
-  const pick = { "setup-claude-code": "t-code", "setup-claude-desktop": "t-desk", "setup-cursor": "t-cursor", "setup-vscode": "t-vsc" }[location.hash.slice(1)];
-  if (pick) {
-    show(document.getElementById(pick));
-    document.getElementById("setup").scrollIntoView();
-  }
+  const fromHash = () => {
+    const pick = { "setup-claude-code": "t-code", "setup-claude-desktop": "t-desk", "setup-cursor": "t-cursor", "setup-vscode": "t-vsc" }[location.hash.slice(1)];
+    if (pick) {
+      show(document.getElementById(pick));
+      document.getElementById("setup").scrollIntoView();
+    }
+  };
+  fromHash();
+  addEventListener("hashchange", fromHash);
 
   const form = document.getElementById("wl");
   const msg = document.getElementById("wl-msg");
