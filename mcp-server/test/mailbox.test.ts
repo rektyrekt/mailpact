@@ -41,6 +41,15 @@ describe("HttpApiMailbox", () => {
     ]);
   });
 
+  it("reads the provider's own limits from /v0/me", async () => {
+    const me = { owner_confirmed: false, send_only_to: ["o@x.example"], usage: { sent: 1, limit: 5, resets_at: "2026-12-18T00:00:00.000Z" } };
+    const fetch = (async (url: string) => (url.endsWith("/v0/me") ? new Response(JSON.stringify(me)) : new Response("no", { status: 404 }))) as typeof globalThis.fetch;
+    const mb = new HttpApiMailbox({ baseUrl: "https://api.mail.example", token: "t", fetch });
+    expect(await mb.providerStatus()).toEqual({ ownerConfirmed: false, sendOnlyTo: ["o@x.example"], sentToday: 1, dailyLimit: 5, resetsAt: "2026-12-18T00:00:00.000Z" });
+    const none = new HttpApiMailbox({ baseUrl: "https://api.mail.example", token: "t", fetch: (async () => new Response("no", { status: 404 })) as typeof globalThis.fetch });
+    expect(await none.providerStatus()).toBeUndefined();
+  });
+
   it("requires HTTPS except on localhost", () => {
     expect(() => new HttpApiMailbox({ baseUrl: "http://api.mail.example", token: "t" })).toThrow(/HTTPS/);
     expect(() => new HttpApiMailbox({ baseUrl: "http://localhost:8080", token: "t" })).not.toThrow();

@@ -41,6 +41,19 @@ describe("tools", () => {
     expect(id.data.signs_intents).toBe(true);
   });
 
+  it("shows the provider's own limits, such as before the person confirms", async () => {
+    const agent = await makeAgent({
+      address: "alice@acme.example",
+      domain: "acme.example",
+      provider: { status: { ownerConfirmed: false, sendOnlyTo: ["dana@acme.example"], sentToday: 0, dailyLimit: 5 } },
+    });
+    const id = (await agent.call("mailpact_identity")).data;
+    expect(id.provider.owner_confirmed).toBe(false);
+    expect(id.provider.can_only_email).toEqual(["dana@acme.example"]);
+    expect(id.provider.daily_limit).toBe(5);
+    expect(id.provider.note).toContain("only email them");
+  });
+
   it("works with any address on any domain", async () => {
     const agent = await makeAgent({ address: "claude.helper+ops@acme.example", domain: "acme.example" });
     expect((await agent.call("mailpact_identity")).data.address).toBe("claude.helper+ops@acme.example");
@@ -219,6 +232,24 @@ describe("human approval", () => {
     const refused = await no.call("mailpact_send", invoice);
     expect(refused.isError).toBe(true);
     expect(outboxFiles(no)).toEqual([]);
+  });
+
+  it("doesn't hold mail to the agent's own person over everyday words", async () => {
+    const alice = await makeAgent({ address: "alice@acme.example", domain: "acme.example" });
+    const note = { to: ["dana@acme.example"], subject: "Test", text: "This is a test. You can delete it.", reason: "test" };
+    const sent = await alice.call("mailpact_send", note);
+    expect(sent.data.sent).toBe(true);
+    // The same words to anyone else still ask first.
+    const held = await alice.call("mailpact_send", { ...note, to: ["pat@people.example"] });
+    expect(held.data.needs_approval).toBe(true);
+    expect(held.data.flagged.join(" ")).toContain("deletion");
+  });
+
+  it("names the approve command the person actually has", async () => {
+    const alice = await makeAgent({ address: "alice@acme.example", domain: "acme.example", approveCommand: "npx -y https://example.com/cli.tgz" });
+    const held = await alice.call("mailpact_send", invoice);
+    expect(held.data.next).toContain("npx -y https://example.com/cli.tgz approve ap-");
+    expect((await alice.call("mailpact_identity")).data.approval_channel).toContain("npx -y https://example.com/cli.tgz approve");
   });
 
   it("can require approval for every message", async () => {

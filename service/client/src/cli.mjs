@@ -20,6 +20,8 @@ const HELP = `CarrierBots: an email address for your AI agent.
   ${CMD} apps      Add the server to your AI apps again
   ${CMD} use NAME  Choose which of your agents the apps start
   ${CMD} list      Show the agents set up on this computer
+  ${CMD} pending   Show emails waiting for your OK
+  ${CMD} approve ID / deny ID   Let a held email go out, or refuse it
 
 Setup options:
   --name NAME          the part before @carrierbots.com
@@ -139,8 +141,37 @@ async function mcp(f, env) {
   const { createMailpactServer, createMailbox, loadConfig } = await import("mailpact-mcp");
   const { StdioServerTransport } = await import("@modelcontextprotocol/sdk/server/stdio.js");
   const config = loadConfig(path);
-  const server = createMailpactServer(config, { mailbox: createMailbox(config) });
+  const server = createMailpactServer(config, { mailbox: createMailbox(config), approveCommand: CMD });
   await server.connect(new StdioServerTransport());
+}
+
+// Emails the safety check held for a person's OK. Apps that can ask you show a question instead.
+async function approvals(cmd, f, env) {
+  const path = resolveConfig(typeof f.agent === "string" ? f.agent : undefined, env);
+  if (!path) {
+    out(`CarrierBots isn't set up on this computer yet. Run \`${CMD} setup\`.`);
+    process.exitCode = 1;
+    return;
+  }
+  const { StateStore, loadConfig } = await import("mailpact-mcp");
+  const store = new StateStore(loadConfig(path).stateDir);
+  if (cmd === "pending") {
+    const waiting = store.approvals().filter((a) => a.status === "pending");
+    if (!waiting.length) return out("Nothing is waiting for your OK.");
+    for (const a of waiting) out(`${a.id}  (${a.createdAt})\n${a.summary.replace(/^/gm, "    ")}\n`);
+    return out(`To let one go out: ${CMD} approve ID   To refuse it: ${CMD} deny ID`);
+  }
+  const id = f._[1];
+  const a = id ? store.approval(id) : undefined;
+  if (!a) {
+    out(`Nothing waiting with the id ${id ?? "(none given)"}. Run \`${CMD} pending\` to see what is.`);
+    process.exitCode = 1;
+    return;
+  }
+  if (a.status !== "pending") return out(`${a.id} was already ${a.status}.`);
+  out(a.summary);
+  store.updateApproval(a.id, { status: cmd === "approve" ? "approved" : "denied", decidedAt: new Date().toISOString(), decidedBy: "cli" });
+  out(cmd === "approve" ? `\nApproved. Tell your agent; it sends exactly this email and nothing else.` : `\nRefused. Your agent won't send it.`);
 }
 
 function agents(env) {
@@ -160,6 +191,10 @@ export async function main(argv, env = process.env, io) {
       return setup(f, env);
     case "mcp":
       return mcp(f, env);
+    case "pending":
+    case "approve":
+    case "deny":
+      return approvals(cmd, f, env);
     case "apps":
       return reportApps(addToClients({ home: homedir(), env, only: typeof f.only === "string" ? f.only.split(",") : undefined }));
     case "use": {
