@@ -11,6 +11,7 @@ import { timingSafeEqual } from "node:crypto";
 import type { Account, Inbox, StoredMessage } from "./db.js";
 import { policyUrl, recordsFor } from "./dns.js";
 import type { MailService } from "./service.js";
+import { STATUS_CSS, STATUS_HEADERS, statusPage } from "./status-page.js";
 import { ApiError } from "./util.js";
 import { registerWebRoutes } from "./web.js";
 
@@ -312,6 +313,37 @@ export function createHandler(svc: MailService): ApiHandler {
     return new Raw(204, "text/plain", "");
   });
 
+  // Webhooks: a POST to the agent's own HTTPS address when mail arrives --------
+  // The account owner manages them per inbox; an agent can manage its own with its inbox token.
+  const putWebhook = async (c: Ctx, i: Inbox) => {
+    const { url, secret } = await svc.setWebhook(i, (await c.body()).url);
+    return {
+      url,
+      secret,
+      events: ["message.received"],
+      note: "Keep secret safe: it is shown only now. Check each call's webhook-signature header with it (Standard Webhooks, https://www.standardwebhooks.com). Calls carry who sent what, not the message itself: fetch that with the inbox token. POST .../webhook/test sends a test event.",
+    };
+  };
+  on("GET", "/v0/inboxes/:id/webhook", (c) => svc.webhookView(svc.ownInbox(c.account(), c.params[0]!)));
+  on("PUT", "/v0/inboxes/:id/webhook", (c) => putWebhook(c, svc.ownInbox(c.account(), c.params[0]!)));
+  on("DELETE", "/v0/inboxes/:id/webhook", (c) => ({ deleted: svc.deleteWebhook(svc.ownInbox(c.account(), c.params[0]!)) }));
+  on("POST", "/v0/inboxes/:id/webhook/test", (c) => {
+    c.status = 202;
+    return svc.testWebhook(svc.ownInbox(c.account(), c.params[0]!));
+  });
+  on("GET", "/v0/me/webhook", (c) => svc.webhookView(c.inbox()));
+  on("PUT", "/v0/me/webhook", (c) => putWebhook(c, c.inbox()));
+  on("DELETE", "/v0/me/webhook", (c) => ({ deleted: svc.deleteWebhook(c.inbox()) }));
+  on("POST", "/v0/me/webhook/test", (c) => {
+    c.status = 202;
+    return svc.testWebhook(c.inbox());
+  });
+
+  // Public status page (also served at the root of MPS_STATUS_HOST) -----------
+  on("GET", "/status", () => new Raw(200, "text/html; charset=utf-8", statusPage(svc.statusView()), STATUS_HEADERS));
+  on("GET", "/status\\.json", () => new Raw(200, "application/json", JSON.stringify(svc.statusView()), { "cache-control": "max-age=30", "access-control-allow-origin": "*", "cross-origin-resource-policy": "cross-origin" }));
+  on("GET", "/status\\.css", () => new Raw(200, "text/css; charset=utf-8", STATUS_CSS, { "cache-control": "max-age=3600" }));
+
   // Operator ------------------------------------------------------------------
   // Closed unless MPS_ADMIN_SECRET is set (the Worker deployment has no shell for `admin` commands).
   const admin = (c: Ctx) => {
@@ -358,6 +390,19 @@ export function createHandler(svc: MailService): ApiHandler {
     admin(c);
     return { removed: svc.store.removeFromWaitlist(decodeURIComponent(c.params[0]!).trim().toLowerCase()) };
   });
+  on("GET", "/v0/admin/usage", (c) => {
+    admin(c);
+    return svc.usageReport();
+  });
+  on("POST", "/v0/admin/usage/email", async (c) => {
+    admin(c);
+    if (!svc.cfg.operatorEmail) throw new ApiError(409, "no_operator_email", "Set MPS_OPERATOR_EMAIL first");
+    return { sent: await svc.emailUsageReport() };
+  });
+  on("POST", "/v0/admin/checks", async (c) => {
+    admin(c);
+    return svc.runChecks();
+  });
   on("GET", "/v0/admin/reports", (c) => {
     admin(c);
     return { reports: svc.store.reports() };
@@ -402,6 +447,13 @@ export function createHandler(svc: MailService): ApiHandler {
       }
       // Nothing else is served on the web inbox's address.
       return new Response(JSON.stringify({ error: { code: "not_found", message: "Not found" } }), { status: 404, headers: { ...SECURITY_HEADERS, "content-type": "application/json" } });
+    }
+    // The status page's own host serves only the status page.
+    if (cfg.statusHost && url.hostname.toLowerCase() === cfg.statusHost) {
+      if (url.pathname === "/" || url.pathname === "/index.html") url.pathname = "/status";
+      else if (url.pathname === "/robots.txt") return new Response("User-agent: *\nAllow: /\n", { headers: { ...SECURITY_HEADERS, "content-type": "text/plain" } });
+      else if (url.pathname !== "/status.json" && url.pathname !== "/status.css")
+        return new Response("Not found", { status: 404, headers: { ...SECURITY_HEADERS, "content-type": "text/plain" } });
     }
     try {
       const route = routes.find((r) => r.method === req.method && r.pattern.test(url.pathname));

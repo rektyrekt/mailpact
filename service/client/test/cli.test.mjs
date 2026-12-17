@@ -72,6 +72,7 @@ test("setup signs up, saves the agent and never prints the token", async () => {
   const seen = [];
   globalThis.fetch = async (url, init) => {
     seen.push(String(url));
+    if (String(url) === "https://api.example.test/") return new Response(JSON.stringify({ signups: "open" }), { status: 200 });
     const body = String(url).endsWith("/challenge")
       ? { challenge: "abc", difficulty: 4 }
       : { address: "sched@carrierbots.com", token: "mps_inbox_TOPSECRET", owner_email: "me@example.com", owner_confirmed: false, claim_expires_at: "2026-12-20T00:00:00Z", authserv_id: "carrierbots.com", restrictions: {} };
@@ -84,7 +85,7 @@ test("setup signs up, saves the agent and never prints the token", async () => {
   } finally {
     globalThis.fetch = realFetch;
   }
-  assert.deepEqual(seen, ["https://api.example.test/v0/agent-signup/challenge", "https://api.example.test/v0/agent-signup"]);
+  assert.deepEqual(seen, ["https://api.example.test/", "https://api.example.test/v0/agent-signup/challenge", "https://api.example.test/v0/agent-signup"]);
   assert.match(printed, /sched@carrierbots\.com/);
   assert.doesNotMatch(printed, /TOPSECRET/);
   assert.ok(resolveConfig(undefined, env));

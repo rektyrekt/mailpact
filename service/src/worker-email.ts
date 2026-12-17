@@ -30,6 +30,26 @@ export interface IncomingEmail {
   readonly raw: ReadableStream<Uint8Array>;
   readonly rawSize: number;
   setReject(reason: string): void;
+  /** Cloudflare's forward: only to a destination address verified in Email Routing. */
+  forward?(rcptTo: string, headers?: Headers): Promise<unknown>;
+}
+
+/**
+ * After the service has stored a message to abuse@ or postmaster@, also
+ * forward it to a person (the operator), so reports are actually read.
+ * A failed forward never loses the message: it is already stored.
+ */
+export async function forwardToOperator(message: IncomingEmail, operator: string | undefined, domain: string | undefined): Promise<boolean> {
+  if (!operator || !domain || !message.forward) return false;
+  const to = message.to.toLowerCase();
+  if (to !== `abuse@${domain}`.toLowerCase() && to !== `postmaster@${domain}`.toLowerCase()) return false;
+  try {
+    await message.forward(operator);
+    return true;
+  } catch (e) {
+    console.error(`could not forward ${to} to the operator: ${(e as Error).message}`);
+    return false;
+  }
 }
 
 export async function handleEmail(
@@ -38,10 +58,10 @@ export async function handleEmail(
   call: (req: Request) => Promise<Response>,
   maxBytes: number,
   allow?: (senderIp: string) => Promise<boolean>,
-): Promise<void> {
+): Promise<boolean> {
   if (message.rawSize > maxBytes) {
     message.setReject(`Message too large (limit ${maxBytes} bytes)`);
-    return;
+    return false;
   }
   const raw = new Uint8Array(await new Response(message.raw).arrayBuffer());
   const { ip, helo } = connectionInfo(raw);
@@ -61,7 +81,7 @@ export async function handleEmail(
       body: raw,
     }),
   );
-  if (res.ok) return;
+  if (res.ok) return true;
   let reason = `Not delivered (${res.status})`;
   try {
     reason = ((await res.json()) as { error?: { message?: string } })?.error?.message ?? reason;
@@ -70,7 +90,7 @@ export async function handleEmail(
   }
   if (res.status >= 400 && res.status < 500 && res.status !== 429 && res.status !== 408) {
     message.setReject(reason);
-    return;
+    return false;
   }
   // Throwing makes Cloudflare answer with a temporary failure, so the sender retries later.
   throw new Error(`Service unavailable: ${reason}`);

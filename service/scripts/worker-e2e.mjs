@@ -64,6 +64,8 @@ const vars = {
   // can't run locally; this test checks the relay path with a local SMTP server.
   MPS_OUTBOUND: "relay",
   MPS_RELAY_USER: "resend",
+  // The live deployment has open sign-ups; this test checks the invite gate.
+  MPS_SIGNUPS: "invite",
   MPS_RELAY_HOST: "127.0.0.1",
   MPS_RELAY_PORT: String(relayPort),
   MPS_RELAY_SECURE: "false",
@@ -72,6 +74,8 @@ const vars = {
   MPS_INBOUND_SECRET: INBOUND,
   MPS_DKIM_PRIVATE_KEY: dkimPem,
   MPS_LIMIT_OUTSIDE_SENDS_PER_DAY: String(OUTSIDE_CAP),
+  // No website to check from here.
+  MPS_SITE_URL: "",
 };
 async function start(origin) {
   const w = await unstable_startWorker({
@@ -204,6 +208,28 @@ try {
     assert.ok(unknown.status >= 400 || /reject/i.test(unknown.text), `${unknown.status} ${unknown.text}`);
     const big = await deliverFromOutside("x@people.test", b.address, mk(b.address, "y".repeat(MAX_BYTES + 10)));
     assert.ok(big.status >= 400 || /reject|large/i.test(big.text), `${big.status} ${big.text}`);
+  });
+
+  await step("the cron runs the status checks; the status page shows them", async () => {
+    const cron = await worker.fetch("http://localhost/cdn-cgi/handler/scheduled?cron=*/5+*+*+*+*");
+    assert.equal(cron.status, 200, await cron.text());
+    const j = (await api("GET", "/status.json")).json;
+    assert.equal(j.components.find((c) => c.id === "api").status, "operational", JSON.stringify(j));
+    // (The status.carrierbots.com host itself is covered by the unit tests: the local runtime can't fake host names.)
+    const page = await api("GET", "/status");
+    assert.equal(page.status, 200, page.text);
+    assert.ok(page.text.includes("System status"));
+    const usage = await api("GET", "/v0/admin/usage", { key: ADMIN });
+    assert.equal(usage.status, 200, usage.text);
+    assert.equal(usage.json.accounts.total, 1);
+  });
+
+  await step("an agent can set a webhook (public https addresses only)", async () => {
+    const bad = await api("PUT", "/v0/me/webhook", { key: b.token, body: { url: "https://127.0.0.1/hook" } });
+    assert.equal(bad.status, 400, bad.text);
+    const own = await api("PUT", "/v0/me/webhook", { key: b.token, body: { url: `https://api.${DOMAIN}/x` } });
+    assert.equal(own.status, 400, own.text);
+    assert.deepEqual((await api("GET", "/v0/me/webhook", { key: b.token })).json, { webhook: null });
   });
 
   await step("after a restart, accounts and mail are still there", async () => {

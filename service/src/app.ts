@@ -24,6 +24,33 @@ export async function startService(cfg: ServiceConfig, service: MailService = no
     smtp.once("error", fail);
     smtp.listen(cfg.smtpPort, cfg.listenHost, () => ok());
   });
+  // Webhook calls: a timer that wakes when the next one is due.
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  let due = Infinity;
+  let running = false;
+  const wake = (at: number) => {
+    if (at >= due) return;
+    due = at;
+    clearTimeout(timer);
+    timer = setTimeout(async () => {
+      due = Infinity;
+      // One delivery round at a time, so no event is sent twice.
+      if (running) return void wake(Date.now() + 1000);
+      running = true;
+      try {
+        const next = await service.deliverWebhooks();
+        if (next !== undefined) wake(Math.max(next, Date.now() + 1000));
+      } catch (e) {
+        console.error(e);
+      } finally {
+        running = false;
+      }
+    }, Math.max(0, at - Date.now()));
+    timer.unref?.();
+  };
+  if (!service.onWebhookDue) service.onWebhookDue = wake;
+  const pending = service.store.nextDeliveryAt();
+  if (pending !== undefined) wake(pending);
   const httpPort = (http.address() as { port: number }).port;
   const smtpPort = (smtp.server.address() as { port: number }).port;
   return {
@@ -33,6 +60,7 @@ export async function startService(cfg: ServiceConfig, service: MailService = no
     httpPort,
     smtpPort,
     async stop() {
+      clearTimeout(timer);
       await new Promise<void>((ok) => http.close(() => ok()));
       await new Promise<void>((ok) => smtp.close(() => ok()));
       service.close();

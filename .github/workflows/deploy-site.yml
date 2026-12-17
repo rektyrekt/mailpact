@@ -40,7 +40,14 @@ jobs:
       - name: Check it's live
         run: |
           sleep 20
-          for u in https://carrierbots.com/ https://www.carrierbots.com/; do
+          for u in https://carrierbots.com/ https://www.carrierbots.com/ https://carrierbots.com/privacy https://carrierbots.com/terms; do
             code=$(curl -s -o /dev/null -w '%{http_code}' "$u" || true)
             echo "::notice title=$u::HTTP $code"
           done
+          # The security headers from public/_headers must be on the live page.
+          h=$(curl -sI https://carrierbots.com/ | tr 'A-Z' 'a-z')
+          for name in content-security-policy strict-transport-security x-frame-options x-content-type-options referrer-policy; do
+            if echo "$h" | grep -q "^$name:"; then echo "::notice title=header::$name present"; else echo "::error title=header::$name missing"; fi
+          done
+          missing=$(curl -s -o /dev/null -w '%{http_code}' https://carrierbots.com/no-such-page || true)
+          echo "::notice title=404 page::HTTP $missing"

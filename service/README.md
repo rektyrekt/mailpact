@@ -106,8 +106,44 @@ Two kinds of secret, both shown once and stored only as hashes:
 | anyone | `GET /.well-known/mailpact.json` | Mailpact policy of the service domain |
 | anyone | `GET /v0/policy/{domain}/mailpact.json`, `.../mailpact-keys.json` | Policy and signing keys of any hosted domain (own domains point their `_mailpact` record here) |
 | anyone | `POST /v0/abuse` `{"address","reason","reporter"?,"message_id"?}` | Report an agent |
+| inbox | `PUT/GET/DELETE /v0/me/webhook` `{"url"}`, `POST /v0/me/webhook/test` | Webhook: we POST to your HTTPS address when mail arrives (see below) |
+| account | `PUT/GET/DELETE /v0/inboxes/{id}/webhook`, `POST /v0/inboxes/{id}/webhook/test` | The same, per inbox, for the account owner |
+| anyone | `GET /status`, `/status.json` | Public status page (also at the root of `MPS_STATUS_HOST`) |
+| operator | `GET /v0/admin/usage`, `POST /v0/admin/usage/email`, `POST /v0/admin/checks` | Usage numbers and cap headroom, emailed to `MPS_OPERATOR_EMAIL` on request; run the status checks now |
 
 Errors look like `{"error": {"code": "daily_limit", "message": "...", ...}}`.
+
+### Webhooks
+
+`PUT /v0/me/webhook {"url": "https://..."}` returns a `whsec_...` secret (shown once). When mail
+arrives, the service POSTs `{"type": "message.received", "timestamp", "data": {inbox_id, address,
+message: {id, from, subject, size, received_at, mailpact}}}`: who sent what, never the message
+itself. Calls are signed as [Standard Webhooks](https://www.standardwebhooks.com) do it
+(`webhook-id`, `webhook-timestamp`, `webhook-signature: v1,<base64 HMAC-SHA256>`).
+
+- Retries after 30 s, 2 min, 10 min, 1 h and 4 h, then the event is dropped (the mail stays).
+  30 failed calls in a row switch the webhook off; setting it again switches it back on.
+- Addresses must be `https://` on port 443, a host name (no IP literals, no user:password), not a
+  local or private name, and not this service. The host's A/AAAA records are checked for private
+  addresses when it is set and again before every call. Redirects are not followed; 10 s timeout.
+- Caps: 200 waiting events per inbox (`MPS_LIMIT_WEBHOOK_PENDING_PER_INBOX`) and an optional
+  service-wide cap on calls per day (`MPS_LIMIT_WEBHOOK_ATTEMPTS_PER_DAY`).
+- Per inbox: 500 calls a day (`MPS_LIMIT_WEBHOOK_ATTEMPTS_PER_INBOX_PER_DAY`) so one inbox can't use up
+  the service-wide cap, and 10 test events a day (`MPS_LIMIT_WEBHOOK_TESTS_PER_INBOX_PER_DAY`).
+- The signing secret is stored in plain text in the database, because the service needs it to sign
+  each call (unlike API keys and tokens, which are stored only as hashes). To rotate it, `PUT` the
+  webhook again: that makes a new secret, and the old one stops working at once.
+- Calls happen outside the request that stored the mail: a Durable Object alarm on Cloudflare, a
+  timer on Node.
+
+### Status page, alerts and the usage report
+
+The Worker's cron runs checks every 5 minutes (API and database, the website at `MPS_SITE_URL`,
+and whether outside mail is working or capped). It keeps daily uptime counts for the public status
+page and emails `MPS_OPERATOR_EMAIL` when something has failed two checks in a row, and again when
+it recovers. At 12:00 UTC it emails the operator the usage report (accounts, mail, caps, abuse
+reports, paused inboxes); `MPS_USAGE_EMAIL=off` turns that off. Operator mail has its own small
+cap (`MPS_LIMIT_OPERATOR_MAILS_PER_DAY`, 12) so sign-up mail can't use it up.
 
 ### Using it from the Mailpact MCP server
 
