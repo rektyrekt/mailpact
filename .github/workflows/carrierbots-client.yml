@@ -35,7 +35,7 @@ jobs:
         run: |
           npm ci && npm test && node bin/carrierbots.mjs help
           npm run build:tarball -- "$RUNNER_TEMP/cli.tgz"
-          cd "$RUNNER_TEMP" && npx -y "$RUNNER_TEMP/cli.tgz" help
+          cd "$RUNNER_TEMP" && npx -y ./cli.tgz help
   site:
     runs-on: ubuntu-latest
     steps:
