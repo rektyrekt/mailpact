@@ -68,12 +68,21 @@ export interface Limits {
   waitlistPerIpPerDay: number;
   /** Most people the waitlist holds at once (a storage cap). */
   waitlistMax: number;
+  /** Web inbox sign-in links one email address may ask for per UTC day. */
+  webLoginsPerEmailPerDay: number;
+  /** Web inbox sign-in requests from one network per UTC day. */
+  webLoginsPerIpPerDay: number;
+  /** Days a web inbox session lasts. */
+  webSessionDays: number;
 }
 
 export const DEFAULT_LIMITS: Limits = {
   waitlistPerDay: 500,
   waitlistPerIpPerDay: 20,
   waitlistMax: 50_000,
+  webLoginsPerEmailPerDay: 5,
+  webLoginsPerIpPerDay: 20,
+  webSessionDays: 7,
   sendsPerInboxPerDay: 100,
   sendsPerAccountPerDay: 300,
   sendsPerInboxPerDayUnverified: 10,
@@ -170,6 +179,12 @@ export interface ServiceConfig {
    * takes more computing time than the free plan allows in one request.
    */
   dkimPrivateKey?: string;
+  /**
+   * Where the web inbox lives (exact origin, like https://app.carrierbots.com).
+   * Sign-in links point here, and only pages from this origin may change
+   * anything. Unset: the web inbox is off.
+   */
+  webOrigin?: string;
 }
 
 export const RESERVED_LOCAL_PARTS = [
@@ -180,6 +195,14 @@ export const RESERVED_LOCAL_PARTS = [
 function int(v: string | undefined, d: number): number {
   const n = v === undefined ? NaN : parseInt(v, 10);
   return Number.isFinite(n) ? n : d;
+}
+
+/** An exact web origin (https, or http on localhost), or undefined. */
+function webOrigin(v: string | undefined): string | undefined {
+  if (!v) return undefined;
+  const o = v.trim().replace(/\/+$/, "");
+  if (/^https:\/\/[a-z0-9.-]+$/.test(o) || /^http:\/\/localhost(:\d+)?$/.test(o)) return o;
+  throw new Error("MPS_WEB_ORIGIN must be an https origin like https://app.example.com (or http://localhost:port)");
 }
 
 /** Settings from environment variables (see README). */
@@ -230,6 +253,7 @@ export function configFromEnv(env: NodeJS.ProcessEnv = process.env): ServiceConf
       .split(",")
       .map((o) => o.trim().replace(/\/+$/, ""))
       .filter((o) => /^https:\/\/[a-z0-9.-]+$/.test(o) || /^http:\/\/localhost(:\d+)?$/.test(o)),
+    ...(webOrigin(env.MPS_WEB_ORIGIN) ? { webOrigin: webOrigin(env.MPS_WEB_ORIGIN)! } : {}),
     ...(env.MPS_DKIM_PRIVATE_KEY ? { dkimPrivateKey: env.MPS_DKIM_PRIVATE_KEY.replace(/\\n/g, "\n") } : {}),
   };
 }

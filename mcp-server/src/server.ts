@@ -40,7 +40,7 @@ import {
 } from "mailpact";
 import { z } from "zod";
 import type { LoadedConfig } from "./config.js";
-import type { Mailbox } from "./mailbox/types.js";
+import type { Mailbox, OwnerSettings } from "./mailbox/types.js";
 import { type DomainCheckDeps, DEFAULT_ALLOW, checkDomain, domainSetup } from "./setup.js";
 import { type Approval, type PendingSend, StateStore, type StoredDecision } from "./state.js";
 
@@ -229,6 +229,8 @@ export function createMailpactServer(config: LoadedConfig, deps: ServerDeps): Mc
       ...(intent && signingKey ? { intent, signingKey } : {}),
       listUnsubscribe: { mailto: `mailto:${config.address}?subject=stop` },
       date: new Date(now()),
+      // The owner can hide the visible "Sent by an AI agent" line at their provider. The disclosure headers stay.
+      ...((await mailbox.ownerSettings?.().catch((): OwnerSettings => ({})))?.disclosureLine === false ? { disclosureLine: false as const } : {}),
     };
     let composed;
     try {
@@ -247,6 +249,14 @@ export function createMailpactServer(config: LoadedConfig, deps: ServerDeps): Mc
       ...(intent ? { intentType: intent.type, intentId: intent.id } : {}),
       reason: req.reason,
     });
+    if (result.held?.length)
+      return ok({
+        sent: false,
+        held_for_owner: true,
+        held_for: result.held,
+        message_id: composed.messageId,
+        note: "Not sent yet: your person approves each email first, in their web inbox. It goes out when they say yes. Do not send it again.",
+      });
     return ok({
       sent: true,
       message_id: composed.messageId,
@@ -392,7 +402,7 @@ export function createMailpactServer(config: LoadedConfig, deps: ServerDeps): Mc
         to: z.array(z.string()).min(1).describe("Recipient addresses."),
         cc: z.array(z.string()).optional(),
         subject: z.string(),
-        text: z.string().describe("Plain-text body for a person. A disclosure line is added automatically."),
+        text: z.string().describe("Plain-text body for a person. A disclosure line is added automatically (unless your person turned it off)."),
         intent: intentInput.optional(),
         reason: z.string().describe("Why you are sending this, in words your person can read later in the send log."),
       },

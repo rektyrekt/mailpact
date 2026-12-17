@@ -45,3 +45,25 @@ it("the MCP server's http-api mailbox sends, lists, reads and marks mail through
   await mbB.markSeen(list[0]!.id);
   expect(await mbB.list({ limit: 10, unseenOnly: true })).toHaveLength(0);
 });
+
+it("the adapter reports held mail and reads the owner's disclosure-line setting", async () => {
+  h = await harness();
+  const { HttpApiMailbox } = (await import(pathToFileURL(adapterPath).href)) as {
+    HttpApiMailbox: new (o: { baseUrl: string; token: string }) => {
+      send(raw: string, env: { from: string; to: string[] }): Promise<{ accepted: string[]; rejected: string[]; held?: string[] }>;
+      ownerSettings(): Promise<{ disclosureLine?: boolean }>;
+    };
+  };
+  const key = await account(h, "owner@people.test");
+  const a = await inbox(h, key, "sender");
+  const base = h.base.replace("127.0.0.1", "localhost");
+  const mb = new HttpApiMailbox({ baseUrl: base, token: a.token });
+  expect(await mb.ownerSettings()).toEqual({ disclosureLine: true });
+  await h.api("PUT", `/v0/inboxes/${a.id}/settings`, { key, body: { hold_outgoing: true, disclosure_line: false } });
+  const fresh = new HttpApiMailbox({ baseUrl: base, token: a.token });
+  expect(await fresh.ownerSettings()).toEqual({ disclosureLine: false });
+  const m = await agentMessage({ from: a.address, to: ["pat@outside.test"], owner: "owner@people.test" });
+  const r = await fresh.send(m.raw, { from: a.address, to: ["pat@outside.test"] });
+  expect(r.held).toEqual(["pat@outside.test"]);
+  expect(r.accepted).toEqual([]);
+});

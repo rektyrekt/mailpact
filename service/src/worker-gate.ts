@@ -26,7 +26,7 @@ function refuse(status: number, code: string, message: string): Response {
 }
 
 // Routes that create things or can make the service send mail.
-const SENSITIVE = /^\/(v0\/accounts$|v0\/agent-signup|v0\/abuse$|v0\/waitlist$|claim\/)/;
+const SENSITIVE = /^\/(v0\/accounts$|v0\/agent-signup|v0\/abuse$|v0\/waitlist$|claim\/|web\/login)/;
 
 /**
  * Checked in the Worker, before the Durable Object, so floods are turned away

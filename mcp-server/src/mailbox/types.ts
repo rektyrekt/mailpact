@@ -26,6 +26,14 @@ export interface SendResult {
   rejected: string[];
   /** Provider's own id, if it gives one. */
   providerId?: string;
+  /** Recipients of a message the mailbox's owner must approve before it goes out (nothing sent yet). */
+  held?: string[];
+}
+
+/** Settings the mailbox's human owner chose at their provider (for example in a web inbox). */
+export interface OwnerSettings {
+  /** false: leave out the visible "Sent by an AI agent" line. The disclosure headers are always sent. */
+  disclosureLine?: boolean;
 }
 
 export interface SendHints {
@@ -48,5 +56,7 @@ export interface Mailbox {
   /** The exact message bytes, as received (signatures cover exact bytes). */
   fetchRaw(id: string): Promise<Uint8Array>;
   markSeen(id: string): Promise<void>;
+  /** The owner's settings, if the provider has any. */
+  ownerSettings?(): Promise<OwnerSettings>;
   close?(): Promise<void>;
 }

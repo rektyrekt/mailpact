@@ -31,7 +31,9 @@ function toRequest(req: IncomingMessage): Request {
   }
   const method = req.method ?? "GET";
   const hasBody = method !== "GET" && method !== "HEAD";
-  return new Request(new URL(req.url ?? "/", "http://localhost"), {
+  // The Host header picks which site answers (the API or the web inbox); it changes nothing else.
+  const host = /^[a-z0-9.-]+(:\d+)?$/i.test(req.headers.host ?? "") ? req.headers.host! : "localhost";
+  return new Request(new URL(req.url ?? "/", `http://${host}`), {
     method,
     headers,
     ...(hasBody ? { body: Readable.toWeb(req) as ReadableStream, duplex: "half" } : {}),

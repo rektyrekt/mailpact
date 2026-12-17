@@ -7,11 +7,14 @@
  *   GET  {base}/v0/messages?limit=&unseen=true                                -> {"messages":[MailboxSummary]}
  *   GET  {base}/v0/messages/{id}/raw                                          -> message/rfc822 bytes
  *   POST {base}/v0/messages/{id}/seen                                         -> 204
+ *   GET  {base}/v0/me (optional)                                              -> {"disclosure_line"?: boolean, ...}
+ *
+ * A send may answer {"held":[...]} instead: the owner approves it first.
  *
  * Every request carries "Authorization: Bearer <token>". The service is
  * expected to DKIM-sign outgoing mail for the agent's domain.
  */
-import type { Envelope, ListOptions, Mailbox, MailboxSummary, SendResult } from "./types.js";
+import type { Envelope, ListOptions, Mailbox, MailboxSummary, OwnerSettings, SendResult } from "./types.js";
 
 export interface HttpApiMailboxOptions {
   /** HTTPS base URL, e.g. https://api.mail.example. */
@@ -48,8 +51,23 @@ export class HttpApiMailbox implements Mailbox {
       headers: { "content-type": "application/json" },
       body: JSON.stringify({ ...envelope, raw: Buffer.from(raw, "binary").toString("base64") }),
     });
-    const j = (await res.json()) as { accepted?: string[]; rejected?: string[]; id?: string };
-    return { accepted: j.accepted ?? [], rejected: j.rejected ?? [], ...(j.id ? { providerId: j.id } : {}) };
+    const j = (await res.json()) as { accepted?: string[]; rejected?: string[]; id?: string; held?: string[] };
+    return { accepted: j.accepted ?? [], rejected: j.rejected ?? [], ...(j.id ? { providerId: j.id } : {}), ...(Array.isArray(j.held) && j.held.length ? { held: j.held } : {}) };
+  }
+
+  private settings?: { at: number; value: OwnerSettings };
+  /** From GET /v0/me (optional in the contract), cached for a minute. Errors mean "no settings". */
+  async ownerSettings(): Promise<OwnerSettings> {
+    if (this.settings && Date.now() - this.settings.at < 60_000) return this.settings.value;
+    let value: OwnerSettings = {};
+    try {
+      const j = (await (await this.call("/v0/me")).json()) as { disclosure_line?: unknown };
+      if (typeof j.disclosure_line === "boolean") value = { disclosureLine: j.disclosure_line };
+    } catch {
+      // A provider without /v0/me: defaults apply.
+    }
+    this.settings = { at: Date.now(), value };
+    return value;
   }
 
   async list(opts: ListOptions): Promise<MailboxSummary[]> {

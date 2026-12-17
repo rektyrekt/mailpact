@@ -73,11 +73,11 @@ const vars = {
   MPS_DKIM_PRIVATE_KEY: dkimPem,
   MPS_LIMIT_OUTSIDE_SENDS_PER_DAY: String(OUTSIDE_CAP),
 };
-async function start() {
+async function start(origin) {
   const w = await unstable_startWorker({
     config: new URL("../deploy/free/wrangler.jsonc", import.meta.url).pathname,
     bindings: Object.fromEntries(Object.entries(vars).map(([k, v]) => [k, { type: "plain_text", value: v }])),
-    dev: { server: { hostname: "127.0.0.1", port: 0 }, inspector: false, persist: persistTo, logLevel: "warn" },
+    dev: { server: { hostname: "127.0.0.1", port: 0 }, inspector: false, persist: origin ? `${persistTo}-web` : persistTo, logLevel: "warn", ...(origin ? { origin } : {}) },
   });
   await w.ready;
   return w;
@@ -213,6 +213,25 @@ try {
     assert.equal(list.status, 200, list.text);
     assert.ok(list.text.includes("Hello agent"));
   });
+  await step("the web inbox is served on its own address, with a strict policy, and nowhere else", async () => {
+    // Wrangler's local server rewrites request URLs to its own address unless told which host it plays.
+    const api = worker;
+    worker = await start({ hostname: "app.carrierbots.com", secure: true });
+    const page = await worker.fetch("https://app.carrierbots.com/inbox");
+    assert.equal(page.status, 200);
+    assert.match(page.headers.get("content-security-policy") ?? "", /script-src 'self'/);
+    assert.match(await page.text(), /CarrierBots/);
+    const font = await worker.fetch("https://app.carrierbots.com/inbox/figtree.woff2");
+    assert.equal(font.headers.get("content-type"), "font/woff2");
+    assert.ok((await font.arrayBuffer()).byteLength > 10000);
+    assert.equal((await worker.fetch("https://app.carrierbots.com/v0/account")).status, 404);
+    const me = await worker.fetch("https://app.carrierbots.com/web/me");
+    assert.equal(me.status, 401);
+    await worker.dispose();
+    worker = api;
+    assert.equal((await worker.fetch("http://localhost/inbox")).status, 404);
+  });
+
   console.log(`\nAll ${passed} steps passed.`);
 } catch (e) {
   console.error(`\nFAILED after ${passed} steps:`, e.message);
@@ -221,4 +240,5 @@ try {
   await worker.dispose().catch(() => {});
   relay.close();
   rmSync(persistTo, { recursive: true, force: true });
+  rmSync(`${persistTo}-web`, { recursive: true, force: true });
 }
