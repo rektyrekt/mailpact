@@ -59,14 +59,21 @@ async function ask(rl, question, check, hint) {
 async function setup(f, env) {
   const service = (typeof f.service === "string" ? f.service : env.CARRIERBOTS_API) ?? DEFAULT_SERVICE;
   let { name, for: owner, invite } = f;
+  // Ask for an invite code only while the service is invite-only.
+  let inviteOnly = true;
+  try {
+    const info = await (await fetch(`${service.replace(/\/+$/, "")}/`, { redirect: "error" })).json();
+    inviteOnly = info?.signups !== "open";
+  } catch {}
   const interactive = process.stdin.isTTY && (!name || !owner);
   if (interactive) {
-    out("Let's give your agent an email address.\n");
+    out("Let's give your agent an email address.");
+    out("");
     const rl = createInterface({ input: process.stdin, output: process.stdout });
     try {
       if (!name) name = (await ask(rl, "Name before @carrierbots.com (for example: scheduler): ", (v) => NAME.test(v.toLowerCase()), "Use letters, numbers, dots, dashes or underscores.")).toLowerCase();
       if (!owner) owner = await ask(rl, "Your email (we'll send you a link to confirm): ", (v) => EMAIL.test(v), "That doesn't look like an email address.");
-      if (invite === undefined) invite = (await rl.question("Invite code (press Enter if you don't have one): ")).trim() || undefined;
+      if (invite === undefined && inviteOnly) invite = (await rl.question("Invite code (press Enter if you don't have one): ")).trim() || undefined;
     } finally {
       rl.close();
     }
@@ -79,7 +86,8 @@ async function setup(f, env) {
   name = name.toLowerCase();
 
   const { signUpWithService } = await import("mailpact-mcp");
-  out("\nSigning up (solving a small puzzle that keeps out spam bots, a few seconds)...");
+  out("\nBy signing up you agree to the terms (https://carrierbots.com/terms) and privacy policy (https://carrierbots.com/privacy).");
+  out("Signing up (solving a small puzzle that keeps out spam bots, a few seconds)...");
   let r;
   try {
     r = await signUpWithService({
