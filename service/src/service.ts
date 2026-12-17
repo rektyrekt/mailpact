@@ -19,7 +19,7 @@ import { type Account, type Domain, type Inbox, Store } from "./db.js";
 import { type DnsRecordToAdd, type RecordCheck, checkRecords, dkimKeyFromPem, generateDkimKey, keysUrl, recordsFor, serviceResolver } from "./dns.js";
 import type { OutboundTransport } from "./transport.js";
 import { createHash, createHmac, randomBytes } from "node:crypto";
-import { ApiError, isEmail, newCode, newId, newSecret, nextReset, sameSecret, sha256, utcDay, validDomain, validLocalPart } from "./util.js";
+import { ApiError, ipBucket, isEmail, newCode, newId, newSecret, nextReset, sameSecret, sha256, utcDay, utcDayMinus, validDomain, validLocalPart } from "./util.js";
 
 /** A public JSON Web Key (RFC 7517), only the fields we use. */
 interface JWK {
@@ -165,6 +165,21 @@ export class MailService {
     return code;
   }
 
+  /** Email fresh invite codes to the operator, so they never appear in a (public) log. */
+  async mailInvites(to: unknown, count: number, note?: unknown): Promise<void> {
+    if (!isEmail(to)) throw new ApiError(400, "invalid_email", "email_to must be an email address");
+    const codes = Array.from({ length: count }, () => this.createInvite(note));
+    const ok = await this.sendSystemMail(
+      to.toLowerCase(),
+      `${codes.length} new ${this.cfg.serviceName} invite code${codes.length === 1 ? "" : "s"}`,
+      `Here are the invite codes you asked for. Each works once. Give one to each person or agent you want to let in.\n\n${codes.join("\n")}\n\nAnyone who has a code can sign up, so share them privately.\n`,
+    );
+    if (!ok) {
+      for (const c of codes) this.store.db.prepare("UPDATE invites SET used_by = 'revoked', used_at = ? WHERE code_hash = ?").run(this.now(), sha256(c));
+      throw new ApiError(502, "not_sent", "The invite email could not be sent, so the new codes were cancelled. Check that the address can get mail from this service (on Cloudflare's free plan it must be a verified destination address).");
+    }
+  }
+
   /** In invite mode, refuse a signup without an unused invite code. Returns the code's hash to mark used later. */
   private checkInvite(invite: unknown): string | null {
     if (this.cfg.signups === "open") return null;
@@ -174,16 +189,24 @@ export class MailService {
     return hash;
   }
 
-  async signup(input: { owner_email?: unknown; owner_name?: unknown; invite?: unknown }, ip: string): Promise<{ account: Account; apiKey: string }> {
+  async signup(input: { owner_email?: unknown; owner_name?: unknown; invite?: unknown; challenge?: unknown; nonce?: unknown }, rawIp: string): Promise<{ account: Account; apiKey: string }> {
+    const ip = ipBucket(rawIp);
     if (!isEmail(input.owner_email)) throw new ApiError(400, "invalid_email", "owner_email must be your own email address (you are the person responsible for your agents)");
     const ownerEmail = input.owner_email.toLowerCase();
     if (ownerEmail.endsWith(`@${this.cfg.serviceDomain}`) || this.store.domain(ownerEmail.split("@")[1]!))
       throw new ApiError(400, "invalid_email", "owner_email must be an address outside this service, so it reaches a person");
+    if (this.store.optedOut(ownerEmail)) throw new ApiError(403, "owner_opted_out", "This person has asked not to get sign-up mail from this service");
     const invite = this.checkInvite(input.invite);
+    // With open sign-ups, a small proof-of-work puzzle (as for agent sign-ups) makes mass sign-ups slow and costly.
+    if (this.cfg.signups === "open") this.checkPow(input.challenge, input.nonce);
     const day = utcDay(this.now());
     if (this.store.usage(`signup-ip:${ip}`, day) >= this.cfg.limits.signupsPerIpPerDay)
       throw new ApiError(429, "signup_limit", "Too many new accounts from this network today. Try again tomorrow.", { resets_at: nextReset(this.now()) });
+    if (this.store.usage(`signup-owner:${ownerEmail}`, day) >= this.cfg.limits.signupsPerOwnerPerDay)
+      throw new ApiError(429, "owner_limit", "Too many sign-ups named this email address today. Try again tomorrow.", { resets_at: nextReset(this.now()) });
+    this.checkSystemMailBudget();
     this.store.addUsage(`signup-ip:${ip}`, day);
+    this.store.addUsage(`signup-owner:${ownerEmail}`, day);
     const apiKey = newSecret("mps_acct");
     const code = newCode();
     const account: Account = {
@@ -243,15 +266,17 @@ export class MailService {
     if (i < 0 || !sameSecret(mac, challenge.slice(i + 1))) throw bad("That challenge was not issued by this service");
     const [v, exp, bits] = payload.split(".");
     if (v !== "v1" || Number(exp) < this.now()) throw bad("That challenge has expired; get a new one");
-    if (this.store.usage(`pow:${challenge.slice(i + 1)}`, "used") > 0) throw bad("That challenge was already used; get a new one");
+    const expDay = utcDay(Number(exp));
+    if (this.store.usage(`pow:${challenge.slice(i + 1)}`, expDay) > 0) throw bad("That challenge was already used; get a new one");
     if (leadingZeroBits(sha256Bytes(`${challenge}:${nonce}`)) < Number(bits)) throw bad("The nonce does not solve the challenge");
-    this.store.addUsage(`pow:${challenge.slice(i + 1)}`, "used");
+    this.store.addUsage(`pow:${challenge.slice(i + 1)}`, expDay);
   }
 
   async agentSignup(
     input: { owner_email?: unknown; local_part?: unknown; display_name?: unknown; accepts?: unknown; signing_keys?: unknown; challenge?: unknown; nonce?: unknown; invite?: unknown },
-    ip: string,
+    rawIp: string,
   ): Promise<{ account: Account; inbox: Inbox; token: string; claimExpires: string }> {
+    const ip = ipBucket(rawIp);
     if (!isEmail(input.owner_email)) throw new ApiError(400, "invalid_email", "owner_email must be the email address of the person responsible for this agent");
     const owner = input.owner_email.toLowerCase();
     if (owner.endsWith(`@${this.cfg.serviceDomain}`) || this.store.domain(owner.split("@")[1]!))
@@ -265,6 +290,7 @@ export class MailService {
     if (this.store.usage(`agent-signup-owner:${owner}`, day) >= this.cfg.limits.agentSignupsPerOwnerPerDay)
       throw new ApiError(429, "owner_limit", "Too many agents named this person today. Try again tomorrow.", { resets_at: nextReset(this.now()) });
     if (input.local_part !== undefined && typeof input.local_part !== "string") throw new ApiError(400, "invalid_local_part", "local_part must be a string");
+    this.checkSystemMailBudget();
 
     const claim = randomBytes(24).toString("base64url");
     const account: Account = { id: newId("acct"), owner_email: owner, owner_name: null, status: "pending", origin: "agent", created_at: this.now() };
@@ -462,6 +488,7 @@ export class MailService {
     const i = this.ownInbox(account, id);
     this.store.setInboxStatus(i.id, "deleted", "deleted by owner");
     this.store.deleteSigningKeys(i.id);
+    this.store.deleteMessagesOf(i.id);
   }
 
   rotateToken(account: Account, id: string): string {
@@ -588,6 +615,9 @@ export class MailService {
           resets_at: nextReset(this.now()),
         });
     }
+    if (remote.length && this.transport.kind !== "none" && this.outsideBudgetLeft() < remote.length)
+      throw new ApiError(429, "service_monthly_limit", `This service has used its ${this.cfg.limits.outsideSendsPer30Days} messages to outside addresses for the last 30 days, for everyone together. Mail to addresses on this service still works. Try again in a day or two.`);
+    this.checkStorage(inbox, signed.length);
 
     if (local.length) {
       const res = await this.receive(signed, { ip: "127.0.0.1", helo: this.cfg.mailHost, mailFrom: inbox.address, rcpts: local });
@@ -668,7 +698,7 @@ export class MailService {
   }
 
   /** Mail the service itself sends (confirmation codes). Not agent mail, so no Mailpact headers. */
-  private async sendSystemMail(to: string, subject: string, text: string): Promise<void> {
+  private async sendSystemMail(to: string, subject: string, text: string): Promise<boolean> {
     const from = `noreply@${this.cfg.serviceDomain}`;
     const raw = Buffer.from(
       [
@@ -687,20 +717,63 @@ export class MailService {
       "utf8",
     );
     const signed = await this.dkimSignFor(this.cfg.serviceDomain, raw, ["From", "To", "Subject", "Date", "Message-ID"]);
-    await this.transport.deliver(signed, from, [to]);
+    this.checkSystemMailBudget();
+    const res = await this.transport.deliver(signed, from, [to]);
     this.store.addUsage("send-outside", utcDay(this.now()), 1);
+    this.store.addUsage("system-mail", utcDay(this.now()), 1);
+    return res.accepted.length > 0;
+  }
+
+  /** Messages to outside addresses still allowed in the current 30 days (Infinity when uncapped). */
+  outsideBudgetLeft(): number {
+    const cap = this.cfg.limits.outsideSendsPer30Days;
+    if (cap <= 0) return Infinity;
+    return cap - this.store.usageSince("send-outside", utcDayMinus(this.now(), 29));
+  }
+
+  /** Refuse (before doing anything) when service mail such as a confirmation code could not be sent. */
+  private checkSystemMailBudget(): void {
+    const cap = this.cfg.limits.systemMailsPerDay;
+    if ((cap > 0 && this.store.usage("system-mail", utcDay(this.now())) >= cap) || this.outsideBudgetLeft() < 1)
+      throw new ApiError(429, "service_busy", "This service has sent all the sign-up mail it can for now. Please try again tomorrow.", { resets_at: nextReset(this.now()) });
+  }
+
+  /** Refuse to store more mail for an inbox, or for the service, past the storage caps. */
+  private checkStorage(inbox: Inbox, size: number): void {
+    const L = this.cfg.limits;
+    if (L.maxStoredBytesPerInbox > 0 && this.store.storedBytes(inbox.id) + size > L.maxStoredBytesPerInbox)
+      throw new ApiError(507, "inbox_full", "This inbox is full. Delete old messages (DELETE /v0/messages/{id}) to make room.");
+    if (L.maxStoredBytes > 0 && this.store.storedBytes() + size > L.maxStoredBytes)
+      throw new ApiError(507, "service_full", "This service's storage is full right now. Please try again later.");
+  }
+
+  /**
+   * Once a day: delete mail older than retentionDays, and old daily counters.
+   * Called on requests, so it needs no timer.
+   */
+  maintain(): void {
+    const today = utcDay(this.now());
+    if (this.store.setting("last-cleanup", () => "") === today) return;
+    this.store.db.prepare("INSERT INTO settings (key, value) VALUES ('last-cleanup', ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value").run(today);
+    const days = this.cfg.limits.retentionDays;
+    // Counters are kept 40 days: the 30-day sending cap needs the last 30.
+    this.store.purgeOlderThan(days > 0 ? this.now() - days * 86_400_000 : 0, utcDayMinus(this.now(), 40));
   }
 
   // ---------------------------------------------------------------------------
   // Receiving
 
   /** Can this recipient take mail from this sender right now? Returns an SMTP-style refusal or null. */
-  checkRecipient(rcpt: string, mailFrom: string): { code: number; message: string } | null {
+  checkRecipient(rcpt: string, mailFrom: string, size = 0): { code: number; message: string } | null {
     const inbox = this.store.inboxByAddress(rcpt);
-    if (!inbox) return { code: 550, message: "No such mailbox here" };
+    if (!inbox || inbox.status === "deleted") return { code: 550, message: "No such mailbox here" };
     const owner = this.store.account(inbox.account_id);
     if (!owner || owner.status === "suspended" || this.claimExpired(owner)) return { code: 550, message: "This mailbox is not active" };
     const day = utcDay(this.now());
+    const L = this.cfg.limits;
+    if (L.receivesPerDay > 0 && this.store.usage("recv-all", day) >= L.receivesPerDay) return { code: 452, message: "This service has received too much mail today; try tomorrow" };
+    if (L.maxStoredBytes > 0 && this.store.storedBytes() + size > L.maxStoredBytes) return { code: 452, message: "This service's storage is full; try later" };
+    if (L.maxStoredBytesPerInbox > 0 && this.store.storedBytes(inbox.id) + size > L.maxStoredBytesPerInbox) return { code: 452, message: "This mailbox is full; try later" };
     if (this.store.usage(`recv:${inbox.id}`, day) >= this.cfg.limits.receivesPerInboxPerDay) return { code: 452, message: "This mailbox has received too much mail today; try tomorrow" };
     if (mailFrom && this.store.usage(`recv:${inbox.id}:${mailFrom.toLowerCase()}`, day) >= this.cfg.limits.receivesPerSenderPerDay)
       return { code: 452, message: "You have sent this mailbox too much mail today; try tomorrow" };
@@ -716,6 +789,13 @@ export class MailService {
     const refused: Record<string, string> = {};
     if (raw.length > this.cfg.limits.maxMessageBytes) {
       for (const r of ctx.rcpts) refused[r] = "message too large";
+      return { delivered: [], refused };
+    }
+    // Cheap checks first: mail for nobody (or for full inboxes) is refused before
+    // the costly DKIM/SPF/DMARC work and DNS lookups.
+    const precheck = ctx.rcpts.map((r) => [r, this.checkRecipient(r, ctx.mailFrom, raw.length)] as const);
+    if (precheck.every(([, refusal]) => refusal)) {
+      for (const [r, refusal] of precheck) refused[r] = refusal!.message;
       return { delivered: [], refused };
     }
     const authservId = this.cfg.mailHost.toLowerCase();
@@ -740,7 +820,7 @@ export class MailService {
     const day = utcDay(this.now());
     const delivered: string[] = [];
     for (const rcpt of ctx.rcpts) {
-      const refusal = this.checkRecipient(rcpt, ctx.mailFrom);
+      const refusal = this.checkRecipient(rcpt, ctx.mailFrom, stored.length);
       if (refusal) {
         refused[rcpt] = refusal.message;
         continue;
@@ -764,6 +844,7 @@ export class MailService {
         stored,
       );
       this.store.addUsage(`recv:${inbox.id}`, day);
+      this.store.addUsage("recv-all", day);
       if (ctx.mailFrom) this.store.addUsage(`recv:${inbox.id}:${ctx.mailFrom.toLowerCase()}`, day);
       if (stop && fromAddr) this.store.suppress(inbox.id, fromAddr, "replied STOP", this.now());
       delivered.push(rcpt);
@@ -804,7 +885,8 @@ export class MailService {
   // ---------------------------------------------------------------------------
   // Abuse
 
-  report(input: { address?: unknown; reason?: unknown; reporter?: unknown; message_id?: unknown }, ip: string): { id: string } {
+  report(input: { address?: unknown; reason?: unknown; reporter?: unknown; message_id?: unknown }, rawIp: string): { id: string } {
+    const ip = ipBucket(rawIp);
     if (!isEmail(input.address)) throw new ApiError(400, "invalid_address", "address must be the agent address you are reporting");
     if (typeof input.reason !== "string" || input.reason.trim().length < 3) throw new ApiError(400, "invalid_reason", "Say briefly what happened");
     const day = utcDay(this.now());

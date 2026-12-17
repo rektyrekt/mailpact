@@ -21,7 +21,9 @@ import { MailService } from "./service.js";
 import { SocketSmtpTransport } from "./smtp-client.js";
 import type { Row, SqlDb, SqlValue } from "./sql.js";
 import type { OutboundTransport } from "./transport.js";
+import { ipBucket } from "./util.js";
 import { handleEmail, type IncomingEmail } from "./worker-email.js";
+import { gate, type RateLimit } from "./worker-gate.js";
 
 interface SendEmail {
   send(message: EmailMessage): Promise<unknown>;
@@ -31,6 +33,10 @@ interface Env {
   /** Cloudflare Email Sending (send_email binding), for MPS_OUTBOUND=cloudflare. */
   EMAIL?: SendEmail;
   SERVICE: { idFromName(name: string): unknown; get(id: unknown): { fetch(req: Request): Promise<Response> } };
+  /** Requests per minute from one network, for everything. */
+  RATE_LIMIT?: RateLimit;
+  /** A much lower limit for sign-ups, abuse reports and claim pages, which can make the service send mail. */
+  SIGNUP_LIMIT?: RateLimit;
   [key: string]: unknown;
 }
 
@@ -132,12 +138,14 @@ function service(env: Env) {
 
 export default {
   async fetch(req: Request, env: Env): Promise<Response> {
-    return service(env).fetch(req);
+    return (await gate(req, env)) ?? service(env).fetch(req);
   },
   async email(message: IncomingEmail, env: Env): Promise<void> {
     const vars = stringVars(env);
     if (!vars.MPS_INBOUND_SECRET) throw new Error("MPS_INBOUND_SECRET is not set");
     const max = Number(vars.MPS_LIMIT_MAX_MESSAGE_BYTES ?? "") || 10 * 1024 * 1024;
-    await handleEmail(message, vars.MPS_INBOUND_SECRET, (req) => service(env).fetch(req), max);
+    // One sending server flooding us is asked to retry later (its mail is not lost).
+    const allow = env.RATE_LIMIT ? async (ip: string) => (await env.RATE_LIMIT!.limit({ key: `mail:${ipBucket(ip || "unknown")}` })).success : undefined;
+    await handleEmail(message, vars.MPS_INBOUND_SECRET, (req) => service(env).fetch(req), max, allow);
   },
 };

@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { composeMessage, generateSigningKey, type Intent } from "mailpact";
 import { type DnsResolver, DEFAULT_LIMITS, type Limits, RESERVED_LOCAL_PARTS, type ServiceConfig } from "../src/config.js";
 import { startService, type Running } from "../src/app.js";
-import type { MailService } from "../src/service.js";
+import { type MailService, solvePow } from "../src/service.js";
 import { nodeService } from "../src/node.js";
 import type { OutboundResult, OutboundTransport } from "../src/transport.js";
 
@@ -61,7 +61,8 @@ export async function harness(limits: Partial<Limits> = {}, overrides: Partial<S
     smtpPort: 0,
     listenHost: "127.0.0.1",
     outbound: { type: "outbox" },
-    limits: { ...DEFAULT_LIMITS, ...limits },
+    // A tiny proof-of-work in tests (open sign-ups need one), unless a test sets it.
+    limits: { ...DEFAULT_LIMITS, agentSignupPowBits: 4, ...limits },
     reservedLocalParts: RESERVED_LOCAL_PARTS,
     resolver: dns.resolver,
     now: () => now.t,
@@ -82,6 +83,11 @@ export async function harness(limits: Partial<Limits> = {}, overrides: Partial<S
     dns,
     now,
     async api(method, path, opts = {}) {
+      // Person sign-ups with open sign-ups need a solved proof-of-work: add one unless the test gave its own.
+      if (method === "POST" && path === "/v0/accounts" && cfg.signups === "open" && opts.body && typeof opts.body === "object" && !("challenge" in opts.body)) {
+        const ch = (await (await fetch(`${base}/v0/agent-signup/challenge`)).json()) as { challenge: string; difficulty: number };
+        opts = { ...opts, body: { ...opts.body, challenge: ch.challenge, nonce: solvePow(ch.challenge, ch.difficulty) } };
+      }
       const res = await fetch(`${base}${path}`, {
         method,
         headers: {

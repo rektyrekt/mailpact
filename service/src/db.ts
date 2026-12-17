@@ -230,6 +230,12 @@ export class Store {
     const cols = (this.db.prepare("PRAGMA table_info(accounts)").all() as Row[]).map((r) => r.name);
     if (!cols.includes("origin")) this.db.exec("ALTER TABLE accounts ADD COLUMN origin TEXT NOT NULL DEFAULT 'person'");
     if (!cols.includes("claim_token_hash")) this.db.exec("ALTER TABLE accounts ADD COLUMN claim_token_hash TEXT");
+    this.db.exec("CREATE INDEX IF NOT EXISTS messages_age ON messages (created_at)");
+    // Stored-bytes counters (for storage caps), counted once for databases made before they existed.
+    if (!this.db.prepare("SELECT 1 AS ok FROM usage WHERE subject = 'stored' AND day = 'all'").get()) {
+      this.db.prepare("INSERT INTO usage (subject, day, count) SELECT 'stored:' || inbox_id, 'all', SUM(size) FROM messages GROUP BY inbox_id").run();
+      this.db.prepare("INSERT INTO usage (subject, day, count) SELECT 'stored', 'all', COALESCE(SUM(size), 0) FROM messages").run();
+    }
   }
   // Invites ------------------------------------------------------------------
   insertInvite(codeHash: string, note: string | null, now: number): void {
@@ -240,6 +246,10 @@ export class Store {
   }
   useInvite(codeHash: string, accountId: string, now: number): boolean {
     return Number(this.db.prepare("UPDATE invites SET used_by = ?, used_at = ? WHERE code_hash = ? AND used_by IS NULL").run(accountId, now, codeHash).changes) > 0;
+  }
+  /** Unused invite codes stop working (for codes that may have leaked). Returns how many. */
+  revokeUnusedInvites(now: number): number {
+    return Number(this.db.prepare("UPDATE invites SET used_by = 'revoked', used_at = ? WHERE used_by IS NULL").run(now).changes);
   }
   invites(): { note: string | null; created_at: number; used_by: string | null; used_at: number | null }[] {
     return (this.db.prepare("SELECT note, created_at, used_by, used_at FROM invites ORDER BY created_at").all() as Row[]).map((r) => ({
@@ -384,6 +394,38 @@ export class Store {
     this.db
       .prepare("INSERT INTO messages (id, inbox_id, direction, from_addr, subject, date, size, seen, raw, created_at, message_id, conformance, recipients) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)")
       .run(m.id, m.inbox_id, m.direction, m.from_addr, m.subject, m.date, m.size, m.seen ? 1 : 0, raw, m.created_at, m.message_id, m.conformance, JSON.stringify(m.recipients));
+    this.addUsage(`stored:${m.inbox_id}`, "all", m.size);
+    this.addUsage("stored", "all", m.size);
+  }
+  /** Bytes of mail stored for one inbox, or (no argument) for the whole service. */
+  storedBytes(inboxId?: string): number {
+    return this.usage(inboxId ? `stored:${inboxId}` : "stored", "all");
+  }
+  /** Delete one message. */
+  deleteMessage(inboxId: string, id: string): boolean {
+    const r = this.db.prepare("SELECT size FROM messages WHERE inbox_id = ? AND id = ?").get(inboxId, id) as Row | undefined;
+    if (!r) return false;
+    this.db.prepare("DELETE FROM messages WHERE inbox_id = ? AND id = ?").run(inboxId, id);
+    this.addUsage(`stored:${inboxId}`, "all", -Number(r.size));
+    this.addUsage("stored", "all", -Number(r.size));
+    return true;
+  }
+  /** Delete all mail of one inbox (when the inbox is deleted). */
+  deleteMessagesOf(inboxId: string): void {
+    const n = this.storedBytes(inboxId);
+    this.db.prepare("DELETE FROM messages WHERE inbox_id = ?").run(inboxId);
+    this.addUsage(`stored:${inboxId}`, "all", -n);
+    this.addUsage("stored", "all", -n);
+  }
+  /** Delete mail older than a moment, and daily counters older than a day. */
+  purgeOlderThan(before: number, beforeDay: string): void {
+    const sizes = this.db.prepare("SELECT inbox_id, SUM(size) AS n FROM messages WHERE created_at < ? GROUP BY inbox_id").all(before) as Row[];
+    this.db.prepare("DELETE FROM messages WHERE created_at < ?").run(before);
+    for (const r of sizes) {
+      this.addUsage(`stored:${r.inbox_id as string}`, "all", -Number(r.n));
+      this.addUsage("stored", "all", -Number(r.n));
+    }
+    this.db.prepare("DELETE FROM usage WHERE day < ? AND day GLOB '[0-9][0-9][0-9][0-9]-*'").run(beforeDay);
   }
   listMessages(inboxId: string, direction: "in" | "out", limit: number, unseenOnly: boolean): StoredMessage[] {
     const sql = `SELECT id, inbox_id, direction, from_addr, subject, date, size, seen, created_at, message_id, conformance, recipients FROM messages
@@ -412,6 +454,11 @@ export class Store {
     this.db.prepare("INSERT INTO usage (subject, day, count) VALUES (?,?,?) ON CONFLICT (subject, day) DO UPDATE SET count = count + excluded.count").run(subject, day, n);
     return this.usage(subject, day);
   }
+  /** Sum of a daily counter from a UTC day (inclusive) to now. */
+  usageSince(subject: string, fromDay: string): number {
+    const r = this.db.prepare("SELECT COALESCE(SUM(count), 0) AS n FROM usage WHERE subject = ? AND day >= ? AND day GLOB '[0-9][0-9][0-9][0-9]-*'").get(subject, fromDay) as Row;
+    return Number(r.n);
+  }
 
   // Suppressions (STOP) ------------------------------------------------------
   suppress(inboxId: string, address: string, reason: string, at: number): void {
@@ -434,8 +481,13 @@ export class Store {
       .prepare("INSERT INTO abuse_reports (id, inbox_id, address, reporter, reason, message_id, reporter_ip, created_at) VALUES (?,?,?,?,?,?,?,?)")
       .run(r.id, r.inbox_id, r.address, r.reporter, r.reason, r.message_id, r.reporter_ip, r.created_at);
   }
+  /**
+   * Different reporters of an inbox, counted by network (reporter_ip holds the
+   * reporter's IP bucket), because the "reporter" email in a report is just
+   * text anyone can make up.
+   */
   distinctReporters(inboxId: string): number {
-    const r = this.db.prepare("SELECT COUNT(DISTINCT reporter) AS n FROM abuse_reports WHERE inbox_id = ?").get(inboxId) as Row;
+    const r = this.db.prepare("SELECT COUNT(DISTINCT COALESCE(reporter_ip, reporter)) AS n FROM abuse_reports WHERE inbox_id = ?").get(inboxId) as Row;
     return Number(r.n);
   }
   reports(): Row[] {

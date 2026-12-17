@@ -9,15 +9,15 @@ on:
   workflow_dispatch:
     inputs:
       action:
-        description: "deploy = set up and deploy, invite = make invite codes, status = check"
+        description: "deploy = set up and deploy, invite = email invite codes to OPERATOR_EMAIL, revoke-invites = cancel unused codes, status = check"
         type: choice
-        options: [deploy, invite, status]
+        options: [deploy, invite, revoke-invites, status]
         default: deploy
       count:
         description: "How many invite codes (invite only)"
         default: "1"
       note:
-        description: "Who the invites are for (optional, invite only)"
+        description: "A short label for the invites (optional; this repository is public, so don't put names or emails here)"
         default: ""
       wait_minutes:
         description: "deploy only: how long to wait for Cloudflare to see new nameservers"
@@ -56,12 +56,14 @@ jobs:
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           RESEND_API_KEY: ${{ secrets.RESEND_API_KEY }}
+          OPERATOR_EMAIL: ${{ secrets.OPERATOR_EMAIL }}
+          ACTION: ${{ inputs.action }}
           COUNT: ${{ inputs.count }}
           NOTE: ${{ inputs.note }}
           WAIT_MINUTES: ${{ inputs.wait_minutes }}
         run: |
-          if [ "${{ inputs.action }}" = "invite" ]; then
+          if [ "$ACTION" = "invite" ]; then
             node deploy/free/setup.mjs invite "$COUNT" "$NOTE"
           else
-            node deploy/free/setup.mjs "${{ inputs.action }}"
+            node deploy/free/setup.mjs "$ACTION"
           fi

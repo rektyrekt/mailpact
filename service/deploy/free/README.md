@@ -34,7 +34,7 @@ This runs the whole service in the cloud for $0, with no server and no credit ca
    - At DigitalPlat, replace the domain's nameservers with those two.
    - Then run the workflow again. It asks Cloudflare to check the nameservers right away and waits up to 15 minutes, so this second run usually finishes everything. If Cloudflare needs longer, run it again later.
    - At the end it checks the live service from the outside (API, discovery file, MX, DKIM, DMARC and `_mailpact` records) and shows ✅ or ❌ for each.
-6. **Make your first invite code.** Run the workflow again with `invite`. The code appears on the run's summary page.
+6. **Make your first invite code.** Save your own email address as the `OPERATOR_EMAIL` secret (same page as the other secrets), then run the workflow again with `invite`. The code is emailed to you. It is never shown on the run's page, because this repository is public and anyone can read those pages.
 
 To cut off access at any time, delete the token in Cloudflare or the key in Resend.
 
@@ -65,7 +65,31 @@ To cut off access at any time, delete the token in Cloudflare or the key in Rese
 
 6. **Live checks.** It looks at the service from the outside and lists ✅ or ❌ for each part.
 
-`invite` makes single-use invite codes, which appear on the run's page. `status` shows what is set up and runs the live checks again. `status` never changes anything.
+`invite` makes single-use invite codes and emails them to `OPERATOR_EMAIL`. `revoke-invites` makes every unused code stop working (use it if a code may have leaked). `status` shows what is set up and runs the live checks again. `status` never changes anything.
+
+## Costs and caps (can this run up a bill?)
+
+On Cloudflare's **free plan**, no. When a free allowance runs out for the
+day, Cloudflare stops serving the extra requests or emails. It never charges.
+
+On **Workers Paid** ($5 a month), use past the included amounts is billed,
+and Cloudflare has no automatic maximum. So the service caps itself, and
+Cloudflare's own spending limits are the backstop:
+
+| What could cost money | Included in Workers Paid | The service's own cap |
+| --- | --- | --- |
+| Emails to outside addresses ($0.35 per 1,000 extra) | 3,000 a month | 2,500 in any 30 days in a row (`MPS_LIMIT_OUTSIDE_SENDS_PER30_DAYS`), about 90 a day, 30 sign-up emails a day |
+| Stored mail ($0.20 per GB-month extra) | 5 GB | 2 GB in all, 50 MB per inbox, mail deleted after 30 days |
+| Requests to the Worker and Durable Object | 10 million and 1 million a month | 120 a minute per network, 5 a minute for sign-ups and reports; floods of incoming mail are asked to retry later |
+| Database writes | 50 million a month | 5,000 incoming messages a day for the whole service |
+
+Requests are the one thing the service can't fully cap by itself: a big
+attack from many networks could still send millions. For that, set
+Cloudflare's **spending limits** right after upgrading (Billing >
+Spend limits): Workers $5 and Durable Objects $5, with "Block usage" on.
+When a limit is reached, Cloudflare pauses the service until the next billing
+month instead of charging more. Worst case then: $5 plan + $5 + $5, plus a
+little overshoot because Cloudflare needs a few minutes to react.
 
 ## How mail flows
 

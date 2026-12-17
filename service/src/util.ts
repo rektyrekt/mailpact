@@ -65,3 +65,26 @@ export class ApiError extends Error {
     super(message);
   }
 }
+
+/**
+ * The part of an IP address that one person or network controls, for per-IP
+ * limits: the whole address for IPv4, the first 64 bits (a "/64", what one home
+ * or server usually gets) for IPv6. Without this, one IPv6 user could rotate
+ * through billions of addresses and dodge every per-IP limit.
+ */
+export function ipBucket(ip: string): string {
+  if (!ip.includes(":")) return ip;
+  const [head = "", tail = ""] = ip.toLowerCase().split("::");
+  const h = head ? head.split(":") : [];
+  const t = tail ? tail.split(":") : [];
+  const groups = ip.includes("::") ? [...h, ...Array(Math.max(0, 8 - h.length - t.length)).fill("0"), ...t] : h;
+  return `${groups
+    .slice(0, 4)
+    .map((g) => (parseInt(g, 16) || 0).toString(16))
+    .join(":")}::/64`;
+}
+
+/** UTC day n days before this moment, e.g. for "the last 30 days". */
+export function utcDayMinus(ms: number, days: number): string {
+  return utcDay(ms - days * 86_400_000);
+}

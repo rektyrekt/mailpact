@@ -23,6 +23,7 @@ const state = {
   routing: { enabled: false, catchAll: undefined as unknown },
   resend: [] as { id: string; name: string; status: string; tracking?: unknown }[],
   invites: 0,
+  invitesMailedTo: undefined as string | undefined,
   subdomain: "" as string,
 };
 let n = 0;
@@ -109,8 +110,10 @@ function handle(method: string, url: URL, body: any): [number, unknown] {
   ] }];
   if (p === "/svc/v0/admin/invites") {
     state.invites += body.count;
-    return [201, { invites: Array.from({ length: body.count }, (_, i) => `mps_invite_test${i}`) }];
+    state.invitesMailedTo = body.email_to;
+    return [201, body.email_to ? { count: body.count } : { invites: Array.from({ length: body.count }, (_, i) => `mps_invite_test${i}`) }];
   }
+  if (p === "/svc/v0/admin/invites/revoke") return [200, { revoked: state.invites }];
   // DNS over HTTPS, answered from the pretend Cloudflare DNS
   if (p === "/doh") {
     const name = url.searchParams.get("name");
@@ -227,10 +230,21 @@ describe("deploy script (setup.mjs)", () => {
     expect(Object.keys(second.secrets)).not.toContain("MPS_DKIM_PRIVATE_KEY");
   });
 
-  it("makes invite codes and reports status", async () => {
-    const inv = await setup(["invite", "2", "for a friend"]);
+  it("never prints invite codes: it needs OPERATOR_EMAIL and emails them", async () => {
+    const none = await setup(["invite", "2"]);
+    expect(none.code).toBe(1);
+    expect(none.out).toContain("OPERATOR_EMAIL");
+    const inv = await setup(["invite", "2", "batch 1"], { OPERATOR_EMAIL: "op@people.test" });
     expect(inv.code, inv.out).toBe(0);
-    expect(inv.out).toContain("mps_invite_test1");
+    expect(state.invitesMailedTo).toBe("op@people.test");
+    expect(inv.out).not.toContain("mps_invite_");
+    expect(inv.out).not.toContain("op@people.test");
+    const rev = await setup(["revoke-invites"]);
+    expect(rev.code, rev.out).toBe(0);
+    expect(rev.out).toContain("2 unused invite code(s) stopped working");
+  });
+
+  it("reports status", async () => {
     const st = await setup(["status"]);
     expect(st.code, st.out).toBe(0);
     expect(st.summary).toContain("Email Routing: on");
