@@ -13,7 +13,7 @@ import { fileURLToPath } from "node:url";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 const here = fileURLToPath(new URL(".", import.meta.url));
-const DOMAIN = "mailpact.dpdns.org";
+const DOMAIN = "carrierbots.com";
 
 interface Rec { id: string; type: string; name: string; content: string; priority?: number }
 const state = {
@@ -101,11 +101,11 @@ function handle(method: string, url: URL, body: any): [number, unknown] {
   if (p === "/svc/healthz") return [200, { ok: true }];
   if (p.startsWith("/svc/v0/policy/")) return [200, {}];
   if (p === "/svc/v0/admin/dns") return [200, { records: [
-    { type: "MX", name: DOMAIN, value: "api.mailpact.dpdns.org", priority: 10 },
+    { type: "MX", name: DOMAIN, value: "api.carrierbots.com", priority: 10 },
     { type: "TXT", name: DOMAIN, value: "v=spf1 mx -all" },
     { type: "TXT", name: `mps1._domainkey.${DOMAIN}`, value: "v=DKIM1; k=rsa; p=OURKEY" },
     { type: "TXT", name: `_dmarc.${DOMAIN}`, value: "v=DMARC1; p=none" },
-    { type: "TXT", name: `_mailpact.${DOMAIN}`, value: "v=mailpact1; policy=https://api.mailpact.dpdns.org/v0/policy/x/mailpact.json" },
+    { type: "TXT", name: `_mailpact.${DOMAIN}`, value: "v=mailpact1; policy=https://api.carrierbots.com/v0/policy/x/mailpact.json" },
   ] }];
   if (p === "/svc/v0/admin/invites") {
     state.invites += body.count;

@@ -24,7 +24,7 @@ import { composeMessage, createIntent, generateSigningKey } from "mailpact";
 import { SMTPServer } from "smtp-server";
 import { unstable_startWorker } from "wrangler";
 
-const DOMAIN = "mailpact.dpdns.org";
+const DOMAIN = "carrierbots.com";
 const ADMIN = "a".repeat(40);
 const INBOUND = "i".repeat(40);
 const RELAY_KEY = "re_test_key";

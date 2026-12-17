@@ -332,11 +332,11 @@ async function deploy() {
   if (z.status !== "active") {
     say("\n### Next step: point the domain at Cloudflare (on your phone)");
     say(`Cloudflare has the domain, but it isn't active yet (status: ${z.status}). This step only you can do:`);
-    say("1. Sign in at DigitalPlat and open **mailpact.dpdns.org**.");
+    say(`1. At your domain registrar, open **${DOMAIN}**.`);
     say("2. Replace the nameservers with these two:");
     for (const ns of z.name_servers) say(`   - \`${ns}\``);
     say("3. Run this workflow again. It waits for Cloudflare to notice (usually minutes, sometimes a few hours) and then finishes everything.");
-    notice("Next step: point the domain at Cloudflare", `At DigitalPlat, set the nameservers to:\n${z.name_servers.join("\n")}\nThen run this workflow again.`);
+    notice("Next step: point the domain at Cloudflare", `At your domain registrar, set the nameservers to:\n${z.name_servers.join("\n")}\nThen run this workflow again.`);
     return;
   }
   say("- Domain: active on Cloudflare");

@@ -12,22 +12,22 @@
   "migrations": [{ "tag": "v1", "new_sqlite_classes": ["MailServiceObject"] }],
   "observability": { "enabled": true },
   "vars": {
-    "MPS_NAME": "Agent Mail (prototype)",
-    "MPS_DOMAIN": "mailpact.dpdns.org",
-    "MPS_PUBLIC_URL": "https://api.mailpact.dpdns.org",
-    "MPS_MAIL_HOST": "api.mailpact.dpdns.org",
+    "MPS_NAME": "CarrierBots",
+    "MPS_DOMAIN": "carrierbots.com",
+    "MPS_PUBLIC_URL": "https://api.carrierbots.com",
+    "MPS_MAIL_HOST": "api.carrierbots.com",
     // Outside mail goes through Cloudflare Email Sending (the EMAIL binding).
-    // Free plan: only to the account's verified destination addresses.
-    // Resend ("relay", smtp.resend.com) refuses free domains like dpdns.org.
+    // Workers Free: only to the account's verified destination addresses;
+    // Workers Paid ($5/month) with the domain onboarded for Email Sending: anyone.
     "MPS_OUTBOUND": "cloudflare",
     "MPS_SIGNUPS": "invite",
     "MPS_CUSTOM_DOMAINS": "off",
-    // Resend's free plan sends 100 a day; keep 10 spare for confirmation codes.
+    // Service-wide daily cap on outside mail (Workers Paid includes 3,000 a month).
     "MPS_LIMIT_OUTSIDE_SENDS_PER_DAY": "90",
     // 256 KB. Bigger messages take more computing time than the free plan's
     // 10 ms per request (measured with `npm run cpu-budget`: about 20 ms per MB).
     "MPS_LIMIT_MAX_MESSAGE_BYTES": "262144",
     "MPS_LIMIT_SIGNUPS_PER_IP_PER_DAY": "5"
   },
-  "routes": [{ "pattern": "api.mailpact.dpdns.org", "custom_domain": true }]
+  "routes": [{ "pattern": "api.carrierbots.com", "custom_domain": true }]
 }
