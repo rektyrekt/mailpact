@@ -14,7 +14,7 @@
  * Every request carries "Authorization: Bearer <token>". The service is
  * expected to DKIM-sign outgoing mail for the agent's domain.
  */
-import type { Envelope, ListOptions, Mailbox, MailboxSummary, OwnerSettings, SendResult } from "./types.js";
+import type { Envelope, ListOptions, Mailbox, MailboxSummary, OwnerSettings, ProviderStatus, SendResult } from "./types.js";
 
 export interface HttpApiMailboxOptions {
   /** HTTPS base URL, e.g. https://api.mail.example. */
@@ -68,6 +68,28 @@ export class HttpApiMailbox implements Mailbox {
     }
     this.settings = { at: Date.now(), value };
     return value;
+  }
+
+  /** From GET /v0/me: the provider's own limits and whether the owner has confirmed. Not cached. */
+  async providerStatus(): Promise<ProviderStatus | undefined> {
+    try {
+      const j = (await (await this.call("/v0/me")).json()) as {
+        owner_confirmed?: unknown;
+        send_only_to?: unknown;
+        usage?: { sent?: unknown; limit?: unknown; resets_at?: unknown };
+      };
+      const u = j.usage ?? {};
+      const s: ProviderStatus = {
+        ...(typeof j.owner_confirmed === "boolean" ? { ownerConfirmed: j.owner_confirmed } : {}),
+        ...(Array.isArray(j.send_only_to) ? { sendOnlyTo: j.send_only_to.filter((x): x is string => typeof x === "string") } : {}),
+        ...(typeof u.sent === "number" ? { sentToday: u.sent } : {}),
+        ...(typeof u.limit === "number" ? { dailyLimit: u.limit } : {}),
+        ...(typeof u.resets_at === "string" ? { resetsAt: u.resets_at } : {}),
+      };
+      return Object.keys(s).length ? s : undefined;
+    } catch {
+      return undefined;
+    }
   }
 
   async list(opts: ListOptions): Promise<MailboxSummary[]> {

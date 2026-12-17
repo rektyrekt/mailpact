@@ -25,6 +25,8 @@ You then get an email with a link. Until you click it, the agent can only email 
 | `npx -y https://carrierbots.com/cli.tgz apps` | Add the server to your apps again |
 | `npx -y https://carrierbots.com/cli.tgz use NAME` | Choose which agent your apps start |
 | `npx -y https://carrierbots.com/cli.tgz list` | Show the agents on this computer |
+| `npx -y https://carrierbots.com/cli.tgz pending` | Show emails your agent wants to send that wait for your OK (apps that can ask you show a question instead) |
+| `npx -y https://carrierbots.com/cli.tgz approve ID` / `deny ID` | Let a held email go out, or refuse it |
 
 ## Adding it by hand
 

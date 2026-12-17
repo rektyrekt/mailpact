@@ -36,6 +36,18 @@ export interface OwnerSettings {
   disclosureLine?: boolean;
 }
 
+/** The provider's own view of this mailbox. Its limits apply on top of the agent's own. */
+export interface ProviderStatus {
+  /** false while the owner hasn't confirmed the agent yet. */
+  ownerConfirmed?: boolean;
+  /** While unconfirmed, the only addresses the agent may email. */
+  sendOnlyTo?: string[];
+  sentToday?: number;
+  dailyLimit?: number;
+  /** ISO 8601. */
+  resetsAt?: string;
+}
+
 export interface SendHints {
   /** Header names a DKIM signer must cover (Agent-of, Mailpact-*, ...). */
   dkimHeaders?: string[];
@@ -58,5 +70,7 @@ export interface Mailbox {
   markSeen(id: string): Promise<void>;
   /** The owner's settings, if the provider has any. */
   ownerSettings?(): Promise<OwnerSettings>;
+  /** What the provider itself allows right now (its own daily limit, owner confirmation), if it says. */
+  providerStatus?(): Promise<ProviderStatus | undefined>;
   close?(): Promise<void>;
 }

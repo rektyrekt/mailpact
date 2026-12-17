@@ -90,3 +90,26 @@ test("setup signs up, saves the agent and never prints the token", async () => {
   assert.doesNotMatch(printed, /TOPSECRET/);
   assert.ok(resolveConfig(undefined, env));
 });
+
+test("pending, approve and deny work on the agent's held emails", async () => {
+  const env = { CARRIERBOTS_HOME: join(tmp(), ".carrierbots") };
+  const saved = saveAgent({ address: "sched@carrierbots.com", token: "mps_inbox_SECRET", ownerEmail: "me@example.com", baseUrl: "https://api.carrierbots.com", authservId: "carrierbots.com", privateJwk: { kty: "OKP", crv: "Ed25519", d: "x", x: "y", kid: "k" } }, {}, env);
+  const { StateStore, loadConfig } = await import("mailpact-mcp");
+  const store = new StateStore(loadConfig(saved.configPath).stateDir);
+  const a = store.createApproval({ kind: "send", summary: "Subject: Invoice 7", categories: ["money"], reasons: ["touches money"] });
+  const b = store.createApproval({ kind: "send", summary: "Subject: Delete old files", categories: ["deletion"], reasons: ["touches deletion"] });
+  let printed = "";
+  const io = { write: (s) => (printed += s) };
+  await main(["pending"], env, io);
+  assert.match(printed, new RegExp(a.id));
+  assert.match(printed, /approve ID/);
+  await main(["approve", a.id], env, io);
+  await main(["deny", b.id], env, io);
+  const after = new StateStore(loadConfig(saved.configPath).stateDir);
+  assert.equal(after.approval(a.id).status, "approved");
+  assert.equal(after.approval(b.id).status, "denied");
+  printed = "";
+  await main(["pending"], env, io);
+  assert.match(printed, /Nothing is waiting/);
+  process.exitCode = 0;
+});

@@ -79,7 +79,8 @@ export interface AgentOptions {
   sample?: () => string;
   now?: () => number;
   /** Pretend provider features: the owner's settings, and holding every send for the owner's OK. */
-  provider?: { disclosureLine?: boolean; hold?: boolean };
+  provider?: { disclosureLine?: boolean; hold?: boolean; status?: Record<string, unknown> };
+  approveCommand?: string;
 }
 
 export async function makeAgent(o: AgentOptions): Promise<Agent> {
@@ -105,6 +106,7 @@ export async function makeAgent(o: AgentOptions): Promise<Agent> {
     const p = o.provider;
     Object.assign(mailbox, {
       ownerSettings: async () => (p.disclosureLine === undefined ? {} : { disclosureLine: p.disclosureLine }),
+      ...(p.status ? { providerStatus: async () => p.status } : {}),
       ...(p.hold ? { send: async (_raw: string, env: { to: string[] }) => ({ accepted: [], rejected: [], held: env.to }) } : {}),
     });
   }
@@ -115,6 +117,7 @@ export async function makeAgent(o: AgentOptions): Promise<Agent> {
     fetch: fakeFetch,
     resolveMx: async () => [{ exchange: `mx.${o.domain}`, priority: 10 }],
     ...(o.now ? { now: o.now } : {}),
+    ...(o.approveCommand ? { approveCommand: o.approveCommand } : {}),
   });
   const capabilities: Record<string, object> = {};
   if (o.elicit) capabilities.elicitation = {};

@@ -53,6 +53,8 @@ export interface ServerDeps {
   resolveMx?: DomainCheckDeps["resolveMx"];
   fetch?: FetchLike;
   now?: () => number;
+  /** The command a person runs to approve or deny, e.g. "npx -y https://example.com/cli.tgz". Default: mailpact-mcp. */
+  approveCommand?: string;
 }
 
 type ToolResult = { content: { type: "text"; text: string }[]; isError?: boolean };
@@ -85,6 +87,7 @@ export function createMailpactServer(config: LoadedConfig, deps: ServerDeps): Mc
   const now = deps.now ?? Date.now;
   const state = deps.state ?? new StateStore(config.stateDir, now);
   const mailbox = deps.mailbox;
+  const approveCommand = deps.approveCommand ?? "mailpact-mcp";
   const discoveryOpts = { ...(deps.resolveTxt ? { resolveTxt: deps.resolveTxt } : {}), ...(deps.fetch ? { fetch: deps.fetch } : {}) };
   const policies = new PolicyCache({ ...discoveryOpts, now });
   const keysForDomain = keysFromDiscovery(policies, discoveryOpts);
@@ -129,7 +132,7 @@ export function createMailpactServer(config: LoadedConfig, deps: ServerDeps): Mc
   function approvalHelp(a: Approval): string {
     return canElicit()
       ? `A person must approve this. Call mailpact_approval with approval_id "${a.id}" to ask them.`
-      : `A person must approve this. Ask them to run: mailpact-mcp approve ${a.id}  (or: mailpact-mcp deny ${a.id}). Then call mailpact_approval to check.`;
+      : `A person must approve this. Ask them to run this in a terminal: ${approveCommand} approve ${a.id}  (or: ${approveCommand} deny ${a.id}). Then call mailpact_approval to check.`;
   }
 
   // -------------------------------------------------------------------------
@@ -188,7 +191,11 @@ export function createMailpactServer(config: LoadedConfig, deps: ServerDeps): Mc
       summary: `${req.subject}\n${req.intent?.summary ?? ""}\n${req.text}`,
       data: req.intent?.data ?? {},
     } as unknown as Intent;
-    const categories = approvalCategories(probe);
+    // Approval asks the agent's own person whether an email may go out. When that person is the
+    // only recipient, they read it anyway, so the topic check is skipped ("You can delete it" to
+    // the owner is not a deletion). The explicit asks below still apply.
+    const toOwnPeopleOnly = [...req.to, ...(req.cc ?? [])].every((r) => principals.some((p) => sameAddress(p.address, r)));
+    const categories = toOwnPeopleOnly ? [] : approvalCategories(probe);
     const reasons = categories.map((c) => `touches ${c}`);
     if (req.intent?.requires === "human-approval") reasons.push("intent asks for human approval");
     if (config.autonomy === "human-approved") reasons.push("this agent is configured so a person approves every message");
@@ -344,8 +351,9 @@ export function createMailpactServer(config: LoadedConfig, deps: ServerDeps): Mc
       inputSchema: {},
       annotations: { readOnlyHint: true },
     },
-    async () =>
-      ok({
+    async () => {
+      const provider = await mailbox.providerStatus?.().catch(() => undefined);
+      return ok({
         address: config.address,
         name: config.name ?? null,
         acts_for: principals,
@@ -356,8 +364,24 @@ export function createMailpactServer(config: LoadedConfig, deps: ServerDeps): Mc
         sent_last_24h: state.sentToday(),
         limits,
         stop_list_size: state.stopped().length,
-        approval_channel: canElicit() ? "asks the person in this app" : "person runs `mailpact-mcp approve <id>`",
-      }),
+        approval_channel: canElicit() ? "asks the person in this app" : `person runs \`${approveCommand} approve <id>\``,
+        ...(provider
+          ? {
+              provider: {
+                ...(provider.ownerConfirmed !== undefined ? { owner_confirmed: provider.ownerConfirmed } : {}),
+                ...(provider.sendOnlyTo ? { can_only_email: provider.sendOnlyTo } : {}),
+                ...(provider.sentToday !== undefined ? { sent_today: provider.sentToday } : {}),
+                ...(provider.dailyLimit !== undefined ? { daily_limit: provider.dailyLimit } : {}),
+                ...(provider.resetsAt ? { resets_at: provider.resetsAt } : {}),
+                note:
+                  provider.ownerConfirmed === false
+                    ? "Your person hasn't confirmed you yet: until they click the link in their email, you can only email them, and only daily_limit times a day."
+                    : "Your mail provider's own limits. They apply on top of `limits`.",
+              },
+            }
+          : {}),
+      });
+    },
   );
 
   server.registerTool(
