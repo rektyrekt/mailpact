@@ -9,6 +9,9 @@ name: Deploy CarrierBots homepage
 on:
   workflow_dispatch:
 
+env:
+  WRANGLER_SEND_METRICS: "false"
+
 permissions:
   contents: read
 

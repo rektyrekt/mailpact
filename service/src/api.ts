@@ -123,6 +123,26 @@ export function createHandler(svc: MailService): ApiHandler {
     return { ...svc.report(await c.body(), c.ip), note: "Thank you. An operator will look at this report." };
   });
 
+  // Waitlist (the website's "Get an invite" form) ------------------------------
+  // Browsers may call it only from the site's own pages (MPS_SITE_ORIGINS), without cookies.
+  const cors = (c: Ctx): Record<string, string> => {
+    const origin = c.req.headers.get("origin") ?? "";
+    if (!(cfg.siteOrigins ?? []).includes(origin)) return {};
+    return { "access-control-allow-origin": origin, "access-control-allow-methods": "POST", "access-control-allow-headers": "content-type", "access-control-max-age": "86400", "cross-origin-resource-policy": "cross-origin", vary: "Origin" };
+  };
+  on("OPTIONS", "/v0/waitlist", (c) => new Raw(204, "text/plain", "", cors(c)));
+  on("POST", "/v0/waitlist", async (c) => {
+    const headers = cors(c);
+    try {
+      const r = svc.joinWaitlist(await readJson(c.req, 1024), c.ip);
+      return new Raw(201, "application/json", JSON.stringify({ ...r, note: "We'll email an invite code when a spot opens." }), { "cache-control": "no-store", ...headers });
+    } catch (e) {
+      // Errors carry the CORS headers too, so the page can show "try tomorrow".
+      if (e && typeof e === "object") Object.assign(e, { headers });
+      throw e;
+    }
+  });
+
   // Agent self-signup ----------------------------------------------------------
   on("GET", "/v0/agent-signup/challenge", () => svc.powChallenge());
   on("POST", "/v0/agent-signup", async (c) => {
@@ -311,6 +331,14 @@ export function createHandler(svc: MailService): ApiHandler {
     admin(c);
     return { domain: cfg.serviceDomain, records: recordsFor(cfg, svc.store.domain(cfg.serviceDomain)!) };
   });
+  on("GET", "/v0/admin/waitlist", (c) => {
+    admin(c);
+    return { waitlist: svc.store.waitlist().map((w) => ({ email: w.email, joined_at: new Date(w.created_at).toISOString() })) };
+  });
+  on("DELETE", "/v0/admin/waitlist/:email", (c) => {
+    admin(c);
+    return { removed: svc.store.removeFromWaitlist(decodeURIComponent(c.params[0]!).trim().toLowerCase()) };
+  });
   on("GET", "/v0/admin/reports", (c) => {
     admin(c);
     return { reports: svc.store.reports() };
@@ -385,9 +413,10 @@ export function createHandler(svc: MailService): ApiHandler {
         const p = page("Sorry", `<p>${esc(err.message)}</p>`);
         return new Response(p.body as string, { status: err.status, headers: { ...SECURITY_HEADERS, ...p.headers } });
       }
+      const extraHeaders = ((e as { headers?: Record<string, string> } | null)?.headers ?? {}) as Record<string, string>;
       return new Response(JSON.stringify({ error: { code: err.code, message: err.message, ...err.extra } }), {
         status: err.status,
-        headers: { ...SECURITY_HEADERS, "content-type": "application/json", "cache-control": "no-store" },
+        headers: { ...SECURITY_HEADERS, "content-type": "application/json", "cache-control": "no-store", ...extraHeaders },
       });
     }
   };

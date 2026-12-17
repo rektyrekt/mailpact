@@ -82,6 +82,10 @@ CREATE TABLE IF NOT EXISTS invites (
   used_by TEXT,
   used_at INTEGER
 );
+CREATE TABLE IF NOT EXISTS waitlist (
+  email TEXT PRIMARY KEY,
+  created_at INTEGER NOT NULL
+);
 CREATE TABLE IF NOT EXISTS owner_optouts (
   email TEXT PRIMARY KEY,
   created_at INTEGER NOT NULL
@@ -443,6 +447,21 @@ export class Store {
   senderOfMessageId(messageId: string): string | undefined {
     const r = this.db.prepare("SELECT inbox_id FROM messages WHERE direction = 'out' AND message_id = ?").get(messageId) as Row | undefined;
     return r?.inbox_id as string | undefined;
+  }
+
+  // Waitlist (only an email and a time; nothing else is kept) ----------------
+  /** Adds the email; false if it was already there. */
+  addToWaitlist(email: string, at: number): boolean {
+    return Number(this.db.prepare("INSERT OR IGNORE INTO waitlist (email, created_at) VALUES (?,?)").run(email, at).changes) > 0;
+  }
+  waitlist(): { email: string; created_at: number }[] {
+    return this.db.prepare("SELECT email, created_at FROM waitlist ORDER BY created_at").all() as { email: string; created_at: number }[];
+  }
+  waitlistSize(): number {
+    return Number((this.db.prepare("SELECT COUNT(*) AS n FROM waitlist").get() as Row).n);
+  }
+  removeFromWaitlist(email: string): boolean {
+    return Number(this.db.prepare("DELETE FROM waitlist WHERE email = ?").run(email).changes) > 0;
   }
 
   // Daily usage counters -----------------------------------------------------

@@ -62,9 +62,18 @@ export interface Limits {
   maxStoredBytesPerInbox: number;
   /** Days mail is kept before it is deleted automatically (0 = keep forever). */
   retentionDays: number;
+  /** New waitlist sign-ups per UTC day, all together (0 = waitlist closed). */
+  waitlistPerDay: number;
+  /** Waitlist attempts from one network (IPv4 address or IPv6 /64) per UTC day. */
+  waitlistPerIpPerDay: number;
+  /** Most people the waitlist holds at once (a storage cap). */
+  waitlistMax: number;
 }
 
 export const DEFAULT_LIMITS: Limits = {
+  waitlistPerDay: 500,
+  waitlistPerIpPerDay: 20,
+  waitlistMax: 50_000,
   sendsPerInboxPerDay: 100,
   sendsPerAccountPerDay: 300,
   sendsPerInboxPerDayUnverified: 10,
@@ -150,6 +159,11 @@ export interface ServiceConfig {
   /** Secret for the operator's HTTP admin routes (/v0/admin/...). Unset: those routes are closed. */
   adminSecret?: string;
   /**
+   * Web pages (exact origins, like https://carrierbots.com) allowed to call
+   * POST /v0/waitlist from a browser. Empty: no browser page may call it.
+   */
+  siteOrigins?: string[];
+  /**
    * The service domain's DKIM private key (PEM), used only on the very first
    * start, when there is no key in the database yet. Unset: the service makes
    * one. The free Cloudflare deployment sets it, because making an RSA key
@@ -212,6 +226,10 @@ export function configFromEnv(env: NodeJS.ProcessEnv = process.env): ServiceConf
     allowCustomDomains: env.MPS_CUSTOM_DOMAINS !== "off",
     signups: env.MPS_SIGNUPS === "open" ? "open" : "invite",
     ...(env.MPS_ADMIN_SECRET ? { adminSecret: env.MPS_ADMIN_SECRET } : {}),
+    siteOrigins: (env.MPS_SITE_ORIGINS ?? "")
+      .split(",")
+      .map((o) => o.trim().replace(/\/+$/, ""))
+      .filter((o) => /^https:\/\/[a-z0-9.-]+$/.test(o) || /^http:\/\/localhost(:\d+)?$/.test(o)),
     ...(env.MPS_DKIM_PRIVATE_KEY ? { dkimPrivateKey: env.MPS_DKIM_PRIVATE_KEY.replace(/\\n/g, "\n") } : {}),
   };
 }
