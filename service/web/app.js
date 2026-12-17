@@ -254,6 +254,21 @@ async function pauseOrResume() {
   }
 }
 
+async function deleteInbox() {
+  const i = state.inbox;
+  const typed = prompt(`Delete ${i.address} and all its mail? This can't be undone, and the address is never given to anyone else.\n\nType the address to confirm:`);
+  if (typed === null) return;
+  if (typed.trim().toLowerCase() !== i.address.toLowerCase()) return toast("The address didn't match. Nothing was deleted.");
+  try {
+    await api("DELETE", `/web/inboxes/${encodeURIComponent(i.id)}`, {});
+    state.inbox = null;
+    toast(`Deleted ${i.address}.`);
+    await load();
+  } catch (e) {
+    failed(e);
+  }
+}
+
 function render() {
   if (!state.me) return;
   if (state.view === "domains") return renderDomains();
@@ -328,6 +343,14 @@ function render() {
         ),
       ),
     ),
+    i.status === "paused" && i.paused_by === "us"
+      ? null
+      : h(
+          "div",
+          { class: "danger" },
+          h("div", {}, h("b", {}, "Delete this inbox"), h("span", {}, "Deletes the address and all its mail. It can't be undone.")),
+          h("button", { class: "btn line", type: "button", onclick: deleteInbox }, "Delete inbox"),
+        ),
     h("div", { class: "tabs", role: "tablist" }, tab("held", `Needs your OK${i.waiting ? ` (${i.waiting})` : ""}`), tab("in", "Received"), tab("out", "Sent")),
     h("div", { class: "split" }, h("ul", { class: "list", id: "list" }), h("div", { id: "reader" })),
   );

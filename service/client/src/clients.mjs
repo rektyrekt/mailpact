@@ -2,7 +2,7 @@
 // server to each one's config. Only touches apps whose folder already exists,
 // keeps a backup of any file it changes, and never rewrites a file it can't parse.
 import { spawnSync } from "node:child_process";
-import { copyFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 
 export const SERVER_NAME = "carrierbots";
@@ -66,6 +66,35 @@ export function jsonClients({ home, platform = process.platform, env = process.e
   ];
 }
 
+/**
+ * Claude Desktop on Windows is an MSIX package (from the Store or the direct
+ * download), and Windows can give it a private copy of its settings folder.
+ * Depending on the version it reads one of these instead of %APPDATA%\Claude:
+ *   %LOCALAPPDATA%\Packages\<family>\LocalCache\Roaming\Claude
+ *   %LOCALAPPDATA%\Claude-Data\<family, lowercase>
+ * We can't tell which one the running app reads, so we write to each one that
+ * exists. All get the same entry, and other servers in them are kept.
+ */
+export function claudeDesktopWindowsFiles({ home, env = process.env }) {
+  const local = env.LOCALAPPDATA ?? join(home, "AppData", "Local");
+  const name = "claude_desktop_config.json";
+  const family = /^(Claude|AnthropicPBC\.Claude)_[a-z0-9]+$/i;
+  const list = (dir) => {
+    try {
+      return readdirSync(dir).filter((n) => family.test(n));
+    } catch {
+      return [];
+    }
+  };
+  const files = [];
+  for (const f of list(join(local, "Packages"))) {
+    const dir = join(local, "Packages", f, "LocalCache", "Roaming", "Claude");
+    if (existsSync(dir)) files.push(join(dir, name));
+  }
+  for (const f of list(join(local, "Claude-Data"))) files.push(join(local, "Claude-Data", f, name));
+  return files;
+}
+
 /** Adds (or updates) our entry in one JSON config. Returns what happened, in words. */
 export function addToJsonConfig(client, entry) {
   const dir = dirname(client.file);
@@ -93,22 +122,52 @@ export function addToJsonConfig(client, entry) {
 }
 
 /** Claude Code: use its own command, so we never edit ~/.claude.json by hand. */
-export function addToClaudeCode(entry, run = spawnSync) {
-  const opts = { encoding: "utf8", shell: process.platform === "win32" };
-  const probe = run("claude", ["--version"], opts);
+export function addToClaudeCode(entry, run = spawnSync, platform = process.platform) {
+  // Windows needs a shell to find claude.cmd. Node warns (DEP0190) when arguments
+  // go to a shell separately, so there we pass one command line. Every part is our
+  // own constant (no user input), and anything unusual is quoted anyway.
+  const claude = (args) => {
+    if (platform !== "win32") return run("claude", args, { encoding: "utf8" });
+    const line = ["claude", ...args].map((a) => (/^[\w@%+=:,./\\-]+$/.test(a) ? a : `"${a.replace(/"/g, '\\"')}"`)).join(" ");
+    return run(line, undefined, { encoding: "utf8", shell: true });
+  };
+  const probe = claude(["--version"]);
   if (probe.error || probe.status !== 0) return { status: "absent" };
-  run("claude", ["mcp", "remove", SERVER_NAME, "--scope", "user"], opts);
-  const r = run("claude", ["mcp", "add", SERVER_NAME, "--scope", "user", "--", entry.command, ...entry.args], opts);
+  claude(["mcp", "remove", SERVER_NAME, "--scope", "user"]);
+  const envFlags = Object.entries(entry.env ?? {}).flatMap(([k, v]) => ["-e", `${k}=${v}`]);
+  const r = claude(["mcp", "add", SERVER_NAME, "--scope", "user", ...envFlags, "--", entry.command, ...entry.args]);
   if (r.error || r.status !== 0) return { status: "skipped", why: (r.stderr || r.stdout || "the claude command failed").trim().split("\n")[0] };
   return { status: "added" };
 }
 
 /** Adds the server to every app found. `only` limits it to some app ids. */
 export function addToClients({ home, platform = process.platform, env = process.env, only, run }) {
-  const entry = serverCommand(platform);
+  // Someone who keeps their agents somewhere else (CARRIERBOTS_HOME) needs the apps to look there too.
+  const entry = { ...serverCommand(platform), ...(env.CARRIERBOTS_HOME ? { env: { CARRIERBOTS_HOME: env.CARRIERBOTS_HOME } } : {}) };
   const results = [];
   const want = (id) => !only || only.includes(id);
-  if (want("claude-code")) results.push({ id: "claude-code", label: "Claude Code", restart: "Start a new Claude Code session.", ...addToClaudeCode(entry, run) });
-  for (const c of jsonClients({ home, platform, env })) if (want(c.id)) results.push({ id: c.id, label: c.label, file: c.file, restart: c.restart, ...addToJsonConfig(c, entry) });
+  if (want("claude-code")) results.push({ id: "claude-code", label: "Claude Code", restart: "Start a new Claude Code session.", ...addToClaudeCode(entry, run, platform) });
+  for (const c of jsonClients({ home, platform, env })) {
+    if (!want(c.id)) continue;
+    const r = addToJsonConfig(c, entry);
+    if (c.id === "claude-desktop" && platform === "win32") {
+      // A new private copy starts as a copy of the usual file, so no server already set up disappears.
+      for (const file of claudeDesktopWindowsFiles({ home, env })) {
+        if (!existsSync(file) && existsSync(c.file)) {
+          try {
+            JSON.parse(readFileSync(c.file, "utf8"));
+            copyFileSync(c.file, file);
+          } catch {
+            // Not plain JSON: start the private copy empty instead.
+          }
+        }
+        const extra = addToJsonConfig({ ...c, file }, entry);
+        if (extra.status === "added" || extra.status === "updated") {
+          if (r.status === "absent") Object.assign(r, extra);
+        } else if (extra.status === "skipped" && r.status === "absent") Object.assign(r, extra);
+      }
+    }
+    results.push({ id: c.id, label: c.label, file: c.file, restart: c.restart, ...r });
+  }
   return results;
 }

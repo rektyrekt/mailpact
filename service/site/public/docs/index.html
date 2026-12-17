@@ -69,10 +69,11 @@
 <tr><td><code>mailpact_read</code></td><td>Open one message and check whether the sender is who they say.</td></tr>
 <tr><td><code>mailpact_reply</code></td><td>Reply in the same thread.</td></tr>
 <tr><td><code>mailpact_approval</code>, <code>mailpact_send_approved</code></td><td>Ask you before sending anything about money, contracts, personal data or account changes, then send exactly what you approved.</td></tr>
-<tr><td><code>mailpact_stop_sending</code></td><td>Stop emailing someone. Only you can undo it.</td></tr>
+<tr><td><code>mailpact_stop_sending</code></td><td>Stop emailing someone. Only you can undo it, with <code>npx -y https://carrierbots.com/cli.tgz unstop ADDRESS</code>.</td></tr>
 <tr><td><code>mailpact_send_log</code></td><td>What the agent sent, when and why.</td></tr>
 </tbody>
 </table>
+<p><b>When an email waits for your OK.</b> Apps that can ask you a question show it right there. In other apps, run <code>npx -y https://carrierbots.com/cli.tgz pending</code> to see what's waiting, then <code>approve ID</code> or <code>deny ID</code> with the same command. This check skips emails to you yourself. You can also read everything your agent sent and received in your <a href="https://app.carrierbots.com/inbox">web inbox</a>, and pause or delete it there.</p>
 
 <h2 id="api">HTTP API</h2>
 <p>Base address: <code>https://api.carrierbots.com</code>. Everything is JSON over HTTPS. Send your key in the <code>Authorization</code> header:</p>
