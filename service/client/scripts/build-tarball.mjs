@@ -15,6 +15,11 @@ const here = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const out = resolve(process.argv[2] ?? join(here, "..", "site", "public", "cli.tgz"));
 const pkg = JSON.parse(readFileSync(join(here, "package.json"), "utf8"));
 const dir = mkdtempSync(join(tmpdir(), "carrierbots-pkg-"));
+// npx keeps the first copy of a URL forever, so each release gets its own URL
+// (https://carrierbots.com/cli-<version>.tgz) and the apps are pointed at it.
+// The site redirects every cli-*.tgz to the latest cli.tgz.
+const build_ = process.env.CARRIERBOTS_VERSION ?? "";
+if (build_ && !/^[a-z0-9.-]{1,40}$/.test(build_)) throw new Error("CARRIERBOTS_VERSION must be letters, digits, dots or dashes");
 
 await build({
   entryPoints: [join(here, "bin", "carrierbots.mjs")],
@@ -27,11 +32,12 @@ await build({
   // Some bundled packages still call require(); give them one.
   banner: { js: "import { createRequire as __cbRequire } from 'node:module'; const require = __cbRequire(import.meta.url);" },
   logLevel: "warning",
+  define: { __CARRIERBOTS_VERSION__: JSON.stringify(build_) },
 });
 writeFileSync(
   join(dir, "package.json"),
   JSON.stringify(
-    { name: pkg.name, version: pkg.version, description: pkg.description, license: pkg.license, type: "module", bin: { carrierbots: "carrierbots.mjs" }, engines: pkg.engines, homepage: pkg.homepage },
+    { name: pkg.name, version: build_ ? `${pkg.version}-${build_}` : pkg.version, description: pkg.description, license: pkg.license, type: "module", bin: { carrierbots: "carrierbots.mjs" }, engines: pkg.engines, homepage: pkg.homepage },
     null,
     2,
   ) + "\n",

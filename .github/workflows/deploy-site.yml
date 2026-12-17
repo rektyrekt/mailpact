@@ -34,7 +34,13 @@ jobs:
           set -euo pipefail
           (cd lib/typescript && npm ci && npm run build)
           (cd mcp-server && npm ci && npm run build)
-          (cd service/client && npm ci && npm test && npm run build:tarball)
+          # npx keeps the first copy of an address forever, so every release gets its own (cli-<version>.tgz).
+          VERSION=$(git rev-parse --short=12 HEAD)
+          echo "VERSION=$VERSION" >> "$GITHUB_ENV"
+          (cd service/client && npm ci && npm test && CARRIERBOTS_VERSION="$VERSION" npm run build:tarball)
+          # The pages show this release's address, so people who ran setup before get the new version.
+          sed -i "s#https://carrierbots.com/cli\.tgz#https://carrierbots.com/cli-$VERSION.tgz#g" service/site/public/*.html service/site/public/docs/*.html
+          grep -c "cli-$VERSION.tgz" service/site/public/index.html
       - name: Deploy
         working-directory: service/site
         env:
@@ -56,5 +62,11 @@ jobs:
           for name in content-security-policy strict-transport-security x-frame-options x-content-type-options referrer-policy; do
             if echo "$h" | grep -q "^$name:"; then echo "::notice title=header::$name present"; else echo "::error title=header::$name missing"; fi
           done
+          # This release's address leads to the new build, and so does an old one.
+          for u in "https://carrierbots.com/cli-$VERSION.tgz" https://carrierbots.com/cli-old-release.tgz; do
+            got=$(curl -sL "$u" | tar -xzO package/package.json 2>/dev/null | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{try{console.log(JSON.parse(s).version)}catch{console.log("unreadable")}})')
+            if [ "$got" = "0.1.0-$VERSION" ] || echo "$got" | grep -q -- "-$VERSION\$"; then echo "::notice title=$u::version $got"; else echo "::error title=$u::got version $got, expected the $VERSION build"; fi
+          done
+          if curl -s https://carrierbots.com/ | grep -q "cli-$VERSION.tgz"; then echo "::notice title=homepage::shows cli-$VERSION.tgz"; else echo "::error title=homepage::doesn't show cli-$VERSION.tgz"; fi
           missing=$(curl -s -o /dev/null -w '%{http_code}' https://carrierbots.com/no-such-page || true)
           echo "::notice title=404 page::HTTP $missing"
