@@ -153,6 +153,30 @@ async function setupResend(zoneId) {
   return full.status;
 }
 
+/**
+ * Cloudflare Email Sending: the domain must be "onboarded" before the Worker
+ * can mail people outside the account (on Workers Paid). Cloudflare adds the
+ * cf-bounce records itself. Needs the token's Email Sending permission; if it
+ * is missing, say how to do it by hand and carry on.
+ */
+async function setupEmailSending(zoneId) {
+  if (conf.vars.MPS_OUTBOUND !== "cloudflare") return "not used";
+  try {
+    const list = await cf("GET", `/zones/${zoneId}/email/sending/subdomains`);
+    const have = (Array.isArray(list) ? list : []).find((d) => d.name === DOMAIN);
+    if (have) {
+      say(`- Email Sending: ${DOMAIN} is onboarded`);
+      return "onboarded";
+    }
+    await cf("POST", `/zones/${zoneId}/email/sending/subdomains`, { name: DOMAIN });
+    say(`- Email Sending: onboarded ${DOMAIN}`);
+    return "onboarded";
+  } catch (e) {
+    say(`- Email Sending: not onboarded (${e.message}). In the dashboard: Compute > Email Service > Email Sending > Onboard Domain > ${DOMAIN}.`);
+    return `not onboarded (${e.message})`;
+  }
+}
+
 async function setupEmailRouting(zoneId) {
   console.log("Cloudflare Email Routing (receiving)...");
   let er = await cf("GET", `/zones/${zoneId}/email/routing`).catch(() => null);
@@ -346,6 +370,8 @@ async function deploy() {
   await ensureWorkersSubdomain(acct.id);
   deployWorker();
   await setupEmailRouting(z.id);
+  const sending = await setupEmailSending(z.id);
+  notice("Email Sending", sending);
   const dnsOk = await serviceDns(z.id);
   if (dnsOk) await sleep(POLL_MS / 6); // let DNS answer the new records
   const live = await smokeTest();
