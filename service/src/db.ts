@@ -44,13 +44,21 @@ export interface Inbox {
   pause_reason: string | null;
   /** Intent type patterns this inbox accepts, published in the Mailpact policy. */
   accepts: string[];
+  /** The owner asked to approve each outgoing message in the web inbox first. */
+  hold_outgoing: boolean;
+  /**
+   * The owner wants the visible "Sent by an AI agent" line in the body.
+   * The disclosure headers (Agent-of, Mailpact-*) are required either way.
+   */
+  disclosure_line: boolean;
   created_at: number;
 }
 
 export interface StoredMessage {
   id: string;
   inbox_id: string;
-  direction: "in" | "out";
+  /** in = received, out = sent, held = waiting for the owner's OK (not sent yet). */
+  direction: "in" | "out" | "held";
   from_addr: string | null;
   subject: string | null;
   date: string | null;
@@ -139,6 +147,17 @@ CREATE TABLE IF NOT EXISTS messages (
   message_id TEXT,
   conformance TEXT,
   recipients TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS web_logins (
+  token_hash TEXT PRIMARY KEY,
+  email TEXT NOT NULL,
+  created_at INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS web_sessions (
+  token_hash TEXT PRIMARY KEY,
+  email TEXT NOT NULL,
+  created_at INTEGER NOT NULL,
+  expires_at INTEGER NOT NULL
 );
 CREATE INDEX IF NOT EXISTS messages_inbox ON messages (inbox_id, direction, created_at);
 CREATE TABLE IF NOT EXISTS usage (
@@ -237,6 +256,8 @@ function toInbox(r: Row | undefined): Inbox | undefined {
     status: r.status as InboxStatus,
     pause_reason: (r.pause_reason as string | null) ?? null,
     accepts: JSON.parse(r.accepts as string) as string[],
+    hold_outgoing: Number(r.hold_outgoing ?? 0) === 1,
+    disclosure_line: Number(r.disclosure_line ?? 1) === 1,
     created_at: Number(r.created_at),
   };
 }
@@ -272,7 +293,7 @@ function toMessage(r: Row): StoredMessage {
   return {
     id: r.id as string,
     inbox_id: r.inbox_id as string,
-    direction: r.direction as "in" | "out",
+    direction: r.direction as "in" | "out" | "held",
     from_addr: (r.from_addr as string | null) ?? null,
     subject: (r.subject as string | null) ?? null,
     date: (r.date as string | null) ?? null,
@@ -292,6 +313,10 @@ export class Store {
     const cols = (this.db.prepare("PRAGMA table_info(accounts)").all() as Row[]).map((r) => r.name);
     if (!cols.includes("origin")) this.db.exec("ALTER TABLE accounts ADD COLUMN origin TEXT NOT NULL DEFAULT 'person'");
     if (!cols.includes("claim_token_hash")) this.db.exec("ALTER TABLE accounts ADD COLUMN claim_token_hash TEXT");
+    // Databases made before the web inbox existed.
+    const icols = (this.db.prepare("PRAGMA table_info(inboxes)").all() as Row[]).map((r) => r.name);
+    if (!icols.includes("hold_outgoing")) this.db.exec("ALTER TABLE inboxes ADD COLUMN hold_outgoing INTEGER NOT NULL DEFAULT 0");
+    if (!icols.includes("disclosure_line")) this.db.exec("ALTER TABLE inboxes ADD COLUMN disclosure_line INTEGER NOT NULL DEFAULT 1");
     this.db.exec("CREATE INDEX IF NOT EXISTS messages_age ON messages (created_at)");
     // Stored-bytes counters (for storage caps), counted once for databases made before they existed.
     if (!this.db.prepare("SELECT 1 AS ok FROM usage WHERE subject = 'stored' AND day = 'all'").get()) {
@@ -427,6 +452,10 @@ export class Store {
   setInboxToken(id: string, hash: string): void {
     this.db.prepare("UPDATE inboxes SET token_hash = ? WHERE id = ?").run(hash, id);
   }
+  setInboxOptions(id: string, o: { hold_outgoing?: boolean; disclosure_line?: boolean }): void {
+    if (o.hold_outgoing !== undefined) this.db.prepare("UPDATE inboxes SET hold_outgoing = ? WHERE id = ?").run(o.hold_outgoing ? 1 : 0, id);
+    if (o.disclosure_line !== undefined) this.db.prepare("UPDATE inboxes SET disclosure_line = ? WHERE id = ?").run(o.disclosure_line ? 1 : 0, id);
+  }
   setInboxAccepts(id: string, accepts: string[]): void {
     this.db.prepare("UPDATE inboxes SET accepts = ? WHERE id = ?").run(JSON.stringify(accepts), id);
   }
@@ -489,10 +518,21 @@ export class Store {
     }
     this.db.prepare("DELETE FROM usage WHERE day < ? AND day GLOB '[0-9][0-9][0-9][0-9]-*'").run(beforeDay);
   }
-  listMessages(inboxId: string, direction: "in" | "out", limit: number, unseenOnly: boolean): StoredMessage[] {
+  listMessages(inboxId: string, direction: "in" | "out" | "held", limit: number, unseenOnly: boolean): StoredMessage[] {
     const sql = `SELECT id, inbox_id, direction, from_addr, subject, date, size, seen, created_at, message_id, conformance, recipients FROM messages
       WHERE inbox_id = ? AND direction = ? ${unseenOnly ? "AND seen = 0" : ""} ORDER BY created_at DESC, rowid DESC LIMIT ?`;
     return (this.db.prepare(sql).all(inboxId, direction, limit) as Row[]).map(toMessage);
+  }
+  /** One message's summary (any direction). */
+  message(inboxId: string, id: string): StoredMessage | undefined {
+    const r = this.db
+      .prepare("SELECT id, inbox_id, direction, from_addr, subject, date, size, seen, created_at, message_id, conformance, recipients FROM messages WHERE inbox_id = ? AND id = ?")
+      .get(inboxId, id) as Row | undefined;
+    return r ? toMessage(r) : undefined;
+  }
+  /** Messages waiting for the owner's OK, per inbox. */
+  heldCount(inboxId: string): number {
+    return Number((this.db.prepare("SELECT COUNT(*) AS n FROM messages WHERE inbox_id = ? AND direction = 'held'").get(inboxId) as Row).n);
   }
   messageRaw(inboxId: string, id: string): Uint8Array | undefined {
     const r = this.db.prepare("SELECT raw FROM messages WHERE inbox_id = ? AND id = ?").get(inboxId, id) as Row | undefined;
@@ -505,6 +545,43 @@ export class Store {
   senderOfMessageId(messageId: string): string | undefined {
     const r = this.db.prepare("SELECT inbox_id FROM messages WHERE direction = 'out' AND message_id = ?").get(messageId) as Row | undefined;
     return r?.inbox_id as string | undefined;
+  }
+
+  // Web inbox sign-in (only hashes of the link and session secrets are kept) --
+  insertWebLogin(tokenHash: string, email: string, at: number): void {
+    this.db.prepare("INSERT INTO web_logins (token_hash, email, created_at) VALUES (?,?,?)").run(tokenHash, email, at);
+  }
+  webLogin(tokenHash: string): { email: string; created_at: number } | undefined {
+    const r = this.db.prepare("SELECT email, created_at FROM web_logins WHERE token_hash = ?").get(tokenHash) as Row | undefined;
+    return r ? { email: r.email as string, created_at: Number(r.created_at) } : undefined;
+  }
+  /** Use a sign-in link once. False if it was already used. */
+  useWebLogin(tokenHash: string): boolean {
+    return Number(this.db.prepare("DELETE FROM web_logins WHERE token_hash = ?").run(tokenHash).changes) > 0;
+  }
+  insertWebSession(tokenHash: string, email: string, at: number, expires: number): void {
+    this.db.prepare("INSERT INTO web_sessions (token_hash, email, created_at, expires_at) VALUES (?,?,?,?)").run(tokenHash, email, at, expires);
+  }
+  webSession(tokenHash: string, now: number): string | undefined {
+    const r = this.db.prepare("SELECT email FROM web_sessions WHERE token_hash = ? AND expires_at > ?").get(tokenHash, now) as Row | undefined;
+    return r?.email as string | undefined;
+  }
+  deleteWebSession(tokenHash: string): void {
+    this.db.prepare("DELETE FROM web_sessions WHERE token_hash = ?").run(tokenHash);
+  }
+  /** Sign out everywhere (for one email address). */
+  deleteWebSessionsOf(email: string): void {
+    this.db.prepare("DELETE FROM web_sessions WHERE email = ?").run(email);
+  }
+  purgeWebAuth(now: number, loginMaxAgeMs: number): void {
+    this.db.prepare("DELETE FROM web_logins WHERE created_at < ?").run(now - loginMaxAgeMs);
+    this.db.prepare("DELETE FROM web_sessions WHERE expires_at < ?").run(now);
+  }
+  /** Accounts an owner email may see in the web inbox: not suspended, not the service's own. */
+  accountsOfOwner(email: string): Account[] {
+    return (this.db.prepare("SELECT * FROM accounts WHERE owner_email = ? AND status != 'suspended' AND id != 'acct_system' ORDER BY created_at").all(email.toLowerCase()) as Row[]).map(
+      (r) => toAccount(r)!,
+    );
   }
 
   // Waitlist (only an email and a time; nothing else is kept) ----------------

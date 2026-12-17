@@ -14,7 +14,8 @@
     "node": ">=22.13"
   },
   "scripts": {
-    "build": "tsc -p tsconfig.build.json",
+    "build": "node scripts/build-web-assets.mjs && tsc -p tsconfig.build.json",
+    "web": "node scripts/build-web-assets.mjs",
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "test": "vitest run",
     "start": "npm run build && node dist/cli.js start",

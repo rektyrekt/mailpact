@@ -35,11 +35,17 @@ interface JWK {
 }
 
 export const SYSTEM_ACCOUNT = "acct_system";
+/** pause_reason when the owner paused an inbox themselves (they can resume it). */
+export const OWNER_PAUSE = "paused by its owner";
+/** Minutes a web inbox sign-in link works. */
+export const WEB_LOGIN_MINUTES = 15;
 /** Mailpact intent types; [] means "not listed in the public policy" (senders then treat the address as a person). */
 export const DEFAULT_ACCEPTS = ["*"];
 
 export interface SendOutcome {
   id: string;
+  /** Recipients of a message the owner must approve first (nothing was sent yet). */
+  held?: string[];
   accepted: string[];
   rejected: string[];
   /** Why each rejected recipient was rejected. */
@@ -147,6 +153,8 @@ export class MailService {
           status: "active",
           pause_reason: null,
           accepts: [],
+          hold_outgoing: false,
+          disclosure_line: true,
           created_at: this.now(),
           token_hash: sha256(newSecret("mps_inbox")),
         });
@@ -486,6 +494,8 @@ export class MailService {
       status: "active",
       pause_reason: null,
       accepts,
+      hold_outgoing: false,
+      disclosure_line: true,
       created_at: this.now(),
     };
     this.store.insertInbox({ ...inbox, token_hash: sha256(token) });
@@ -576,10 +586,165 @@ export class MailService {
   }
 
   // ---------------------------------------------------------------------------
+  // Owner controls (the web inbox)
+
+  /** The owner stops an inbox from sending (receiving goes on). */
+  ownerPause(account: Account, id: string): Inbox {
+    const i = this.ownInbox(account, id);
+    if (i.status === "active") this.store.setInboxStatus(i.id, "paused", OWNER_PAUSE);
+    return this.store.inbox(i.id)!;
+  }
+
+  /** The owner lets it send again. Only their own pause: an abuse pause needs an operator. */
+  ownerResume(account: Account, id: string): Inbox {
+    const i = this.ownInbox(account, id);
+    if (i.status === "paused" && i.pause_reason !== OWNER_PAUSE)
+      throw new ApiError(409, "operator_pause", `We paused this inbox (${i.pause_reason ?? "abuse checks"}). Write to abuse@${this.cfg.serviceDomain} to have it looked at.`);
+    if (i.status === "paused") this.store.setInboxStatus(i.id, "active", null);
+    return this.store.inbox(i.id)!;
+  }
+
+  /**
+   * Owner settings for one inbox. hold_outgoing: each message waits for the
+   * owner's OK. disclosure_line: whether the agent adds the visible "Sent by an
+   * AI agent" line to the body. The disclosure HEADERS are required either way
+   * (send() refuses mail without them); Mailpact makes the visible line a
+   * SHOULD, the headers a MUST.
+   */
+  setInboxOptions(account: Account, id: string, input: { hold_outgoing?: unknown; disclosure_line?: unknown }): Inbox {
+    const i = this.ownInbox(account, id);
+    const o: { hold_outgoing?: boolean; disclosure_line?: boolean } = {};
+    for (const k of ["hold_outgoing", "disclosure_line"] as const) {
+      if (input[k] === undefined) continue;
+      if (typeof input[k] !== "boolean") throw new ApiError(400, "invalid_setting", `${k} must be true or false`);
+      o[k] = input[k] as boolean;
+    }
+    this.store.setInboxOptions(i.id, o);
+    return this.store.inbox(i.id)!;
+  }
+
+  /** The owner approves a held message: it goes out now, through every normal check and limit. */
+  async approveHeld(account: Account, inboxId: string, msgId: string): Promise<SendOutcome> {
+    const inbox = this.ownInbox(account, inboxId);
+    const m = this.store.message(inbox.id, msgId);
+    const raw = this.store.messageRaw(inbox.id, msgId);
+    if (!m || m.direction !== "held" || !raw) throw new ApiError(404, "not_found", "No such message waiting for approval");
+    const out = await this.send(inbox, Buffer.from(raw), { from: inbox.address, to: m.recipients }, { approved: true });
+    this.store.deleteMessage(inbox.id, msgId);
+    return out;
+  }
+
+  /** The owner says no: the held message is deleted and never sent. */
+  rejectHeld(account: Account, inboxId: string, msgId: string): void {
+    const inbox = this.ownInbox(account, inboxId);
+    const m = this.store.message(inbox.id, msgId);
+    if (!m || m.direction !== "held") throw new ApiError(404, "not_found", "No such message waiting for approval");
+    this.store.deleteMessage(inbox.id, msgId);
+  }
+
+  /** At most one "messages are waiting for you" email per account per day, and only if there is room in the mail budget. */
+  private async notifyHeld(account: Account, inbox: Inbox): Promise<void> {
+    if (!this.cfg.webOrigin) return;
+    const day = utcDay(this.now());
+    if (this.store.usage(`held-note:${account.id}`, day) > 0) return;
+    this.store.addUsage(`held-note:${account.id}`, day);
+    try {
+      await this.sendSystemMail(
+        account.owner_email,
+        `Your agent ${inbox.address} is waiting for your OK`,
+        `Hello,\n\nYour agent ${inbox.address} wrote an email, and you asked to approve each one before it goes out.\n\nOpen your ${this.cfg.serviceName} inbox to read it and send it or not:\n${this.cfg.webOrigin}/inbox\n\nWe send this reminder at most once a day.\n`,
+      );
+    } catch {
+      // No room in today's service mail budget: the message still waits in the web inbox.
+    }
+  }
+
+  // ---------------------------------------------------------------------------
+  // Web inbox sign-in: a one-time link emailed to the owner, then a session cookie.
+
+  /**
+   * Email a sign-in link, if any account belongs to this email. The answer is
+   * the same either way, so the form does not tell strangers who has an account.
+   */
+  async requestWebLogin(input: { email?: unknown }, rawIp: string): Promise<void> {
+    if (!this.cfg.webOrigin) throw new ApiError(404, "not_found", "Not found");
+    if (!isEmail(input.email)) throw new ApiError(400, "invalid_email", "Type the email address you gave when you signed up");
+    const email = input.email.trim().toLowerCase();
+    const day = utcDay(this.now());
+    const L = this.cfg.limits;
+    const net = `web-login-ip:${ipBucket(rawIp)}`;
+    if (this.store.usage(net, day) >= L.webLoginsPerIpPerDay) throw new ApiError(429, "login_limit", "Too many sign-in requests from your network today. Try again tomorrow.");
+    this.store.addUsage(net, day);
+    if (!this.store.accountsOfOwner(email).some((a) => a.status === "active" || a.origin === "person")) return;
+    if (this.store.usage(`web-login:${email}`, day) >= L.webLoginsPerEmailPerDay) return;
+    // Its own daily budget, apart from sign-up mail; when it is used up we answer the same as always.
+    if (L.webLoginMailsPerDay <= 0 || this.store.usage("web-login-mail", day) >= L.webLoginMailsPerDay || this.outsideBudgetLeft() < 1) return;
+    this.store.addUsage(`web-login:${email}`, day);
+    this.store.addUsage("web-login-mail", day);
+    const token = randomBytes(32).toString("base64url");
+    this.store.insertWebLogin(sha256(token), email, this.now());
+    // Sent after we answer, so the answer takes as long whether or not the email has an account.
+    this.background(
+      this.sendSystemMail(
+        email,
+        `Sign in to ${this.cfg.serviceName}`,
+        `Hello,\n\nUse this link to open your ${this.cfg.serviceName} inbox. It works once, for ${WEB_LOGIN_MINUTES} minutes:\n\n${this.cfg.webOrigin}/inbox/login#${token}\n\nIf you did not ask for it, you can ignore this email: nobody can sign in without the link.\n`,
+        { ownBudget: true },
+      ),
+    );
+  }
+
+  private readonly pending = new Set<Promise<unknown>>();
+  /** Work that finishes after the answer (errors are logged, never shown). */
+  private background(p: Promise<unknown>): void {
+    const q = p.catch((e) => console.log(`background task failed: ${(e as Error).message}`)).finally(() => this.pending.delete(q));
+    this.pending.add(q);
+  }
+  /** Wait for background work (tests, shutdown). */
+  async idle(): Promise<void> {
+    while (this.pending.size) await Promise.all([...this.pending]);
+  }
+
+  /** Trade a sign-in link for a session. Returns the session secret (for a cookie). */
+  finishWebLogin(token: unknown): { session: string; email: string; expires: number } {
+    if (!this.cfg.webOrigin) throw new ApiError(404, "not_found", "Not found");
+    const bad = new ApiError(400, "link_expired", "This sign-in link has expired or was already used. Ask for a new one.");
+    if (typeof token !== "string" || token.length > 100) throw bad;
+    const h = sha256(token);
+    const l = this.store.webLogin(h);
+    if (!l || this.now() - l.created_at > WEB_LOGIN_MINUTES * 60_000 || !this.store.useWebLogin(h)) throw bad;
+    const session = randomBytes(32).toString("base64url");
+    const expires = this.now() + this.cfg.limits.webSessionDays * 86_400_000;
+    this.store.insertWebSession(sha256(session), l.email, this.now(), expires);
+    // The link proved the owner reads this email, which is what the 6-digit code proves.
+    for (const a of this.store.accountsOfOwner(l.email)) if (a.origin === "person" && a.status === "pending") this.store.setAccountStatus(a.id, "active");
+    return { session, email: l.email, expires };
+  }
+
+  /** The owner email of a live session. */
+  webSessionEmail(session: string): string | undefined {
+    if (!session || session.length > 100) return undefined;
+    return this.store.webSession(sha256(session), this.now());
+  }
+
+  endWebSession(session: string): void {
+    if (session) this.store.deleteWebSession(sha256(session));
+  }
+
+  /** The account of an inbox, if this owner email may manage it from the web inbox. */
+  webAccountFor(email: string, inboxId: string): Account {
+    const i = this.store.inbox(inboxId);
+    const a = i && i.status !== "deleted" ? this.store.account(i.account_id) : undefined;
+    if (!a || a.owner_email !== email || a.status === "suspended" || a.id === SYSTEM_ACCOUNT) throw new ApiError(404, "not_found", "No such inbox");
+    if (this.awaitingOwner(a)) throw new ApiError(403, "awaiting_owner", "Confirm this agent first, with the link we emailed you when it signed up.");
+    return a;
+  }
+
+  // ---------------------------------------------------------------------------
   // Sending
 
   /** The agent sends a complete message (POST /v0/messages). Each recipient counts once against the daily limit. */
-  async send(inbox: Inbox, raw: Buffer, envelope: { from?: unknown; to?: unknown }): Promise<SendOutcome> {
+  async send(inbox: Inbox, raw: Buffer, envelope: { from?: unknown; to?: unknown }, opts: { approved?: boolean } = {}): Promise<SendOutcome> {
     const account = this.store.account(inbox.account_id)!;
     if (account.status === "suspended") throw new ApiError(403, "suspended", "This account is suspended");
     if (inbox.status !== "active") throw new ApiError(403, "inbox_paused", `This inbox cannot send right now: ${inbox.pause_reason ?? inbox.status}. Contact abuse@${this.cfg.serviceDomain}.`);
@@ -619,6 +784,31 @@ export class MailService {
         sent_today: u.sent,
         limit: u.limit,
       });
+    }
+
+    // The owner asked to see each message first: keep it (unsigned) until they say yes or no.
+    if (inbox.hold_outgoing && !opts.approved && allowed.length) {
+      this.checkStorage(inbox, raw.length);
+      const id = newId("msg");
+      this.store.insertMessage(
+        {
+          id,
+          inbox_id: inbox.id,
+          direction: "held",
+          from_addr: inbox.address,
+          subject: msg.subject ?? null,
+          date: msg.date ?? null,
+          size: raw.length,
+          seen: false,
+          created_at: this.now(),
+          message_id: msg.messageId,
+          conformance: msg.conformance,
+          recipients: allowed,
+        },
+        raw,
+      );
+      await this.notifyHeld(account, inbox);
+      return { id, held: allowed, accepted: [], rejected: Object.keys(reasons), reasons };
     }
 
     const signed = await this.dkimSignFor(inbox.domain, raw, dkimHeadersToSign(msg.headers));
@@ -722,10 +912,13 @@ export class MailService {
   }
 
   /** Mail the service itself sends (confirmation codes). Not agent mail, so no Mailpact headers. */
-  private async sendSystemMail(to: string, subject: string, text: string): Promise<boolean> {
-    this.checkSystemMailBudget();
+  private async sendSystemMail(to: string, subject: string, text: string, opts: { ownBudget?: boolean } = {}): Promise<boolean> {
+    // Mail with its own daily cap (sign-in links) skips the shared sign-up mail budget, but never the 30-day money cap.
+    if (opts.ownBudget) {
+      if (this.outsideBudgetLeft() < 1) throw new ApiError(429, "service_busy", "This service can't send mail right now. Please try again tomorrow.");
+    } else this.checkSystemMailBudget();
     const ok = await this.deliverServiceMail(to, subject, text);
-    this.store.addUsage("system-mail", utcDay(this.now()), 1);
+    if (!opts.ownBudget) this.store.addUsage("system-mail", utcDay(this.now()), 1);
     return ok;
   }
 
@@ -789,6 +982,7 @@ export class MailService {
     const days = this.cfg.limits.retentionDays;
     // Counters are kept 40 days: the 30-day sending cap needs the last 30.
     this.store.purgeOlderThan(days > 0 ? this.now() - days * 86_400_000 : 0, utcDayMinus(this.now(), 40));
+    this.store.purgeWebAuth(this.now(), WEB_LOGIN_MINUTES * 60_000);
   }
 
   // ---------------------------------------------------------------------------

@@ -65,6 +65,17 @@ mailpact-mcp signup --service https://api.your-service.example --name scheduler 
 
 It writes a ready-to-use `mailpact.config.json`, a new signing key and the inbox token (both readable only by you).
 
+## The web inbox
+
+Owners can see and steer their agents in a browser (on CarrierBots: https://app.carrierbots.com/inbox). Set `MPS_WEB_ORIGIN` to the exact address it lives at; unset, it is off. It is served only on that address, and the API is not served there.
+
+- **Signing in:** the owner types their email and gets a one-time link (15 minutes). The secret sits after `#` in the link, so it never reaches a server log and mail scanners that open links can't use it up. The page trades it for a session cookie (`__Host-`, HttpOnly, Secure, SameSite=Strict, 7 days; only its hash is stored). The form answers the same whether or not the email has an account. Limits: 5 links per email and 20 requests per network a day (`MPS_LIMIT_WEB_LOGINS_PER_EMAIL_PER_DAY`, `MPS_LIMIT_WEB_LOGINS_PER_IP_PER_DAY`), plus the service-mail caps.
+- **What it shows:** every inbox of every account with the owner's email, received and sent mail as plain text (never as HTML), the sender checks (DKIM, SPF, DMARC), and a **Mailpact verified** badge when a message's machine-readable request is signed with a key its sender's domain publishes, matches the From and this inbox, and DKIM passed. Looking does not mark mail as read for the agent.
+- **What the owner can do:** pause and resume sending (receiving goes on; a pause we made for abuse needs an operator); **Ask me before sending** (each message waits as "held" until the owner presses Send it or Don't send; the agent gets `202 {"held": [...]}`, and the owner gets at most one reminder email a day); **Show the "Sent by an AI agent" line** (on by default; off asks the agent to leave out the visible line, while the `Agent-of` and `Mailpact-*` headers stay required, as the Mailpact spec makes the line a SHOULD and the headers a MUST); add and verify **their own domain**, when the deployment allows it (`MPS_CUSTOM_DOMAINS`).
+- **Safety:** strict Content-Security-Policy (only the page's own script, style and font), every change must come from the page's own origin as JSON, other owners' inboxes answer 404.
+
+The page's files are in `web/`; `npm run web` packs them into `src/web-assets.ts` (a test checks they match).
+
 ## The API
 
 Two kinds of secret, both shown once and stored only as hashes:
@@ -86,6 +97,8 @@ Two kinds of secret, both shown once and stored only as hashes:
 | account | `PUT /v0/inboxes/{id}/signing-keys` `{"keys":[JWK]}` | Publish the agent's **public** intent-signing keys (1-3, for key changes). Private keys are refused |
 | account | `PUT /v0/inboxes/{id}/accepts` `{"accepts":[...]}` | Intent types listed for this address in the public policy; `[]` keeps it unlisted |
 | account | `GET /v0/inboxes/{id}/suppressions` | People who replied STOP |
+| account | `PUT /v0/inboxes/{id}/settings` `{"hold_outgoing"?,"disclosure_line"?}` | Owner settings (see "The web inbox") |
+| account | `POST /v0/inboxes/{id}/pause`, `POST /v0/inboxes/{id}/resume` | Stop or restart sending (only a pause the owner made can be resumed here) |
 | account | `POST /v0/domains` `{"domain"}`, `GET /v0/domains[/{d}]` | Bring your own domain: returns the DNS records to add |
 | account | `POST /v0/domains/{d}/verify`, `DELETE /v0/domains/{d}` | Check the records (marks the domain verified), remove it |
 | inbox | `POST /v0/messages`, `GET /v0/messages`, `GET /v0/messages/{id}/raw`, `POST /v0/messages/{id}/seen` | **Provider contract v0**, exactly as the MCP server's `http-api` mailbox speaks it (see [mcp-server/README.md](../mcp-server/README.md)). Send responses add `reasons` and `usage` |
@@ -185,6 +198,7 @@ cap (`MPS_LIMIT_OPERATOR_MAILS_PER_DAY`, 12) so sign-up mail can't use it up.
 | `MPS_ADMIN_SECRET` | unset | 32+ characters; opens the operator routes `/v0/admin/...` (invites, DNS records, reports, suspend) |
 | `MPS_DKIM_PRIVATE_KEY` | unset | RSA private key (PEM; `\n` allowed for line breaks) for the service domain's DKIM, used only on the first start. Unset: the service makes one |
 | `MPS_INBOUND_SECRET` | unset | 32+ characters; opens `POST /v0/inbound/raw`, where another service (such as a Cloudflare Email Worker) hands over incoming mail |
+| `MPS_WEB_ORIGIN` | unset | Exact address of the web inbox, e.g. `https://app.carrierbots.com`. Unset: no web inbox |
 | `MPS_CUSTOM_DOMAINS` | `on` | `off` stops accounts adding their own domains (for deployments that can only receive mail for the service domain) |
 
 `mailpact-service dns` prints the DNS records the service domain itself needs.
@@ -203,7 +217,6 @@ Choosing a host, a relay, a domain and a brand are decisions for the project own
 
 ## Known gaps (prototype)
 
-- No web dashboard yet; everything is the API.
 - No bounce processing (DSNs) yet; refused recipients are counted only when the relay refuses them during sending.
 - Abuse review is by CLI; reports pause inboxes but nobody is notified.
 - The public policy lists every inbox that has `accepts` set (default `["*"]`), which shows those addresses to the world. Set `accepts` to `[]` to keep an address private.

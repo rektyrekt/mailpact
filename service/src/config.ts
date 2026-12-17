@@ -68,6 +68,14 @@ export interface Limits {
   waitlistPerIpPerDay: number;
   /** Most people the waitlist holds at once (a storage cap). */
   waitlistMax: number;
+  /** Web inbox sign-in links one email address may ask for per UTC day. */
+  webLoginsPerEmailPerDay: number;
+  /** Web inbox sign-in requests from one network per UTC day. */
+  webLoginsPerIpPerDay: number;
+  /** Web inbox sign-in emails for everyone together per UTC day (its own budget, so logins can't use up sign-up mail). */
+  webLoginMailsPerDay: number;
+  /** Days a web inbox session lasts. */
+  webSessionDays: number;
   /** Webhook calls (first tries and retries) the whole service may make per UTC day (0 = no cap). Past it, calls wait for the next day. */
   webhookAttemptsPerDay: number;
   /** Webhook calls for one inbox per UTC day, so one inbox can't use up the service-wide cap. */
@@ -84,6 +92,10 @@ export const DEFAULT_LIMITS: Limits = {
   waitlistPerDay: 500,
   waitlistPerIpPerDay: 20,
   waitlistMax: 50_000,
+  webLoginsPerEmailPerDay: 5,
+  webLoginsPerIpPerDay: 20,
+  webLoginMailsPerDay: 20,
+  webSessionDays: 7,
   webhookAttemptsPerDay: 0,
   webhookAttemptsPerInboxPerDay: 500,
   webhookTestsPerInboxPerDay: 10,
@@ -185,6 +197,12 @@ export interface ServiceConfig {
    * takes more computing time than the free plan allows in one request.
    */
   dkimPrivateKey?: string;
+  /**
+   * Where the web inbox lives (exact origin, like https://app.carrierbots.com).
+   * Sign-in links point here, and only pages from this origin may change
+   * anything. Unset: the web inbox is off.
+   */
+  webOrigin?: string;
   /** Where downtime alerts and the daily usage report go (the operator's own email). Unset: none are sent. */
   operatorEmail?: string;
   /** Email the operator a usage report once a day (at 12:00 UTC), when operatorEmail is set. */
@@ -203,6 +221,14 @@ export const RESERVED_LOCAL_PARTS = [
 function int(v: string | undefined, d: number): number {
   const n = v === undefined ? NaN : parseInt(v, 10);
   return Number.isFinite(n) ? n : d;
+}
+
+/** An exact web origin (https, or http on localhost), or undefined. */
+function webOrigin(v: string | undefined): string | undefined {
+  if (!v) return undefined;
+  const o = v.trim().replace(/\/+$/, "");
+  if (/^https:\/\/[a-z0-9.-]+$/.test(o) || /^http:\/\/localhost(:\d+)?$/.test(o)) return o;
+  throw new Error("MPS_WEB_ORIGIN must be an https origin like https://app.example.com (or http://localhost:port)");
 }
 
 /** Settings from environment variables (see README). */
@@ -253,6 +279,7 @@ export function configFromEnv(env: NodeJS.ProcessEnv = process.env): ServiceConf
       .split(",")
       .map((o) => o.trim().replace(/\/+$/, ""))
       .filter((o) => /^https:\/\/[a-z0-9.-]+$/.test(o) || /^http:\/\/localhost(:\d+)?$/.test(o)),
+    ...(webOrigin(env.MPS_WEB_ORIGIN) ? { webOrigin: webOrigin(env.MPS_WEB_ORIGIN)! } : {}),
     ...(env.MPS_OPERATOR_EMAIL && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(env.MPS_OPERATOR_EMAIL.trim()) ? { operatorEmail: env.MPS_OPERATOR_EMAIL.trim() } : {}),
     dailyUsageEmail: env.MPS_USAGE_EMAIL !== "off",
     ...(env.MPS_STATUS_HOST ? { statusHost: env.MPS_STATUS_HOST.toLowerCase() } : {}),

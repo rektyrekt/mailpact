@@ -13,6 +13,7 @@ import { policyUrl, recordsFor } from "./dns.js";
 import type { MailService } from "./service.js";
 import { STATUS_CSS, STATUS_HEADERS, statusPage } from "./status-page.js";
 import { ApiError } from "./util.js";
+import { registerWebRoutes } from "./web.js";
 
 type Handler = (ctx: Ctx) => Promise<unknown> | unknown;
 interface Ctx {
@@ -64,6 +65,10 @@ function inboxView(i: Inbox) {
     status: i.status,
     ...(i.pause_reason ? { pause_reason: i.pause_reason } : {}),
     accepts: i.accepts,
+    // Owner settings (from the web inbox). Agents honour disclosure_line: false by leaving out the
+    // visible "Sent by an AI agent" line; the disclosure headers are required either way.
+    hold_outgoing: i.hold_outgoing,
+    disclosure_line: i.disclosure_line,
     created_at: new Date(i.created_at).toISOString(),
   };
 }
@@ -228,6 +233,9 @@ export function createHandler(svc: MailService): ApiHandler {
     const keys = svc.setSigningKeys(c.account(), i.id, (await c.body()).keys);
     return { keys, published_at: `${cfg.publicBaseUrl}/v0/policy/${i.domain}/mailpact-keys.json` };
   });
+  on("PUT", "/v0/inboxes/:id/settings", async (c) => inboxView(svc.setInboxOptions(c.account(), c.params[0]!, await c.body())));
+  on("POST", "/v0/inboxes/:id/pause", (c) => inboxView(svc.ownerPause(c.account(), c.params[0]!)));
+  on("POST", "/v0/inboxes/:id/resume", (c) => inboxView(svc.ownerResume(c.account(), c.params[0]!)));
   on("GET", "/v0/inboxes/:id/suppressions", (c) => ({ suppressions: svc.store.suppressions(svc.ownInbox(c.account(), c.params[0]!).id) }));
   on("POST", "/v0/domains", async (c) => {
     const { domain, records } = await svc.addDomain(c.account(), (await c.body()).domain);
@@ -267,6 +275,17 @@ export function createHandler(svc: MailService): ApiHandler {
     const b = await c.body();
     if (typeof b.raw !== "string") throw new ApiError(400, "invalid_raw", "raw must be the whole RFC 5322 message, base64-encoded");
     const out = await svc.send(i, Buffer.from(b.raw, "base64"), { from: b.from, to: b.to });
+    if (out.held) {
+      c.status = 202;
+      return {
+        accepted: [],
+        rejected: out.rejected,
+        held: out.held,
+        id: out.id,
+        ...(Object.keys(out.reasons).length ? { reasons: out.reasons } : {}),
+        note: "Not sent yet: this inbox's owner approves each message first, in the web inbox. It goes out when they say yes.",
+      };
+    }
     return { accepted: out.accepted, rejected: out.rejected, id: out.id, ...(Object.keys(out.reasons).length ? { reasons: out.reasons } : {}), usage: svc.usage(svc.store.inbox(i.id)!) };
   });
   on("GET", "/v0/messages", (c) => {
@@ -415,8 +434,20 @@ export function createHandler(svc: MailService): ApiHandler {
   });
 
   // Plumbing -----------------------------------------------------------------
+  const web = registerWebRoutes(svc);
   return async (req, info) => {
     const url = new URL(req.url);
+    if (cfg.webOrigin && url.origin === cfg.webOrigin) {
+      svc.maintain();
+      const w = await web(req, info.ip, readJson);
+      if (w) {
+        const headers = new Headers(SECURITY_HEADERS);
+        for (const [k, v] of w.headers) headers.set(k, v);
+        return new Response(w.body, { status: w.status, headers });
+      }
+      // Nothing else is served on the web inbox's address.
+      return new Response(JSON.stringify({ error: { code: "not_found", message: "Not found" } }), { status: 404, headers: { ...SECURITY_HEADERS, "content-type": "application/json" } });
+    }
     // The status page's own host serves only the status page.
     if (cfg.statusHost && url.hostname.toLowerCase() === cfg.statusHost) {
       if (url.pathname === "/" || url.pathname === "/index.html") url.pathname = "/status";

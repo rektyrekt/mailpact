@@ -309,3 +309,29 @@ describe("send log and domain setup", () => {
     expect(names).toContain("Mailpact policy:true");
   });
 });
+
+describe("provider settings", () => {
+  const plain = { to: ["pat@people.example"], subject: "Hello", text: "Hi Pat, just saying hello.", reason: "Dana asked me to say hello." };
+
+  it("leaves out the visible AI line when the owner turned it off, but keeps the disclosure headers", async () => {
+    const on = await makeAgent({ address: "alice@acme.example", domain: "acme.example" });
+    expect((await on.call("mailpact_send", plain)).data.sent).toBe(true);
+    expect(readFileSync(join(on.outbox, outboxFiles(on)[0]!), "latin1")).toContain("Sent by an AI agent");
+
+    const off = await makeAgent({ address: "alice@acme.example", domain: "acme.example", provider: { disclosureLine: false } });
+    expect((await off.call("mailpact_send", plain)).data.sent).toBe(true);
+    const raw = readFileSync(join(off.outbox, outboxFiles(off)[0]!), "latin1");
+    expect(raw).not.toContain("Sent by an AI agent");
+    const msg = parseMessage(raw);
+    expect(msg.disclosure.isAgent).toBe(true);
+    expect(msg.disclosure.agentOf.map((a) => a.address)).toEqual(["dana@acme.example"]);
+  });
+
+  it("tells the agent when its owner holds mail for approval", async () => {
+    const a = await makeAgent({ address: "alice@acme.example", domain: "acme.example", provider: { hold: true } });
+    const r = await a.call("mailpact_send", plain);
+    expect(r.data.sent).toBe(false);
+    expect(r.data.held_for_owner).toBe(true);
+    expect(r.data.held_for).toEqual(["pat@people.example"]);
+  });
+});

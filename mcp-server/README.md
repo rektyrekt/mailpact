@@ -117,6 +117,9 @@ It solves the service's sign-up puzzle, makes a new signing key, sends only the 
 | `GET /v0/messages?limit=20&unseen=true` | `{"messages": [{"id", "from", "subject", "date", "seen", "size"}]}`, newest first |
 | `GET /v0/messages/{id}/raw` | The exact received bytes (`message/rfc822`), including the service's own `Authentication-Results` |
 | `POST /v0/messages/{id}/seen` | 204 |
+| `GET /v0/me` (optional) | `{"disclosure_line": false}` asks the agent to leave out the visible "Sent by an AI agent" line (the owner chose it at the provider). The disclosure headers are always sent. |
+
+A provider may answer a send with `202 {"held": [...], "accepted": []}`: the inbox's owner approves each message first. The `mailpact_send` tool then reports `sent: false, held_for_owner: true`, and the agent should not send it again.
 
 All calls use `Authorization: Bearer <token>` over HTTPS.
 

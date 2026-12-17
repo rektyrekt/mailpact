@@ -78,6 +78,8 @@ export interface AgentOptions {
   /** Client model's answer to the consistency question. */
   sample?: () => string;
   now?: () => number;
+  /** Pretend provider features: the owner's settings, and holding every send for the owner's OK. */
+  provider?: { disclosureLine?: boolean; hold?: boolean };
 }
 
 export async function makeAgent(o: AgentOptions): Promise<Agent> {
@@ -98,8 +100,16 @@ export async function makeAgent(o: AgentOptions): Promise<Agent> {
     dir,
   );
   const state = new StateStore(config.stateDir, o.now);
+  const mailbox = new DirectoryMailbox({ inbox, outbox });
+  if (o.provider) {
+    const p = o.provider;
+    Object.assign(mailbox, {
+      ownerSettings: async () => (p.disclosureLine === undefined ? {} : { disclosureLine: p.disclosureLine }),
+      ...(p.hold ? { send: async (_raw: string, env: { to: string[] }) => ({ accepted: [], rejected: [], held: env.to }) } : {}),
+    });
+  }
   const server = createMailpactServer(config, {
-    mailbox: new DirectoryMailbox({ inbox, outbox }),
+    mailbox,
     state,
     resolveTxt,
     fetch: fakeFetch,

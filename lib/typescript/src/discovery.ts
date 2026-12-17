@@ -45,6 +45,8 @@ export type FetchLike = (url: string, init?: { redirect?: "manual" | "follow" | 
   url?: string;
   headers: { get(name: string): string | null };
   text(): Promise<string>;
+  /** When present, read as a stream so an oversized document is cut off early. */
+  body?: ReadableStream<Uint8Array> | null;
 }>;
 
 export interface DiscoveryOptions {
@@ -105,8 +107,35 @@ async function fetchJson(url: string, opts: DiscoveryOptions): Promise<{ json: u
     // Redirects are not followed, so a policy cannot bounce to plain HTTP or another host unnoticed.
     const res = await doFetch(url, { redirect: "manual", signal: controller.signal, headers: { accept: "application/json" } });
     if (!res.ok) throw new Error(`GET ${url} returned HTTP ${res.status}`);
-    const text = await res.text();
-    if (Buffer.byteLength(text) > MAX_DOCUMENT_BYTES) throw new Error(`${url} is larger than ${MAX_DOCUMENT_BYTES} bytes`);
+    const tooBig = () => new Error(`${url} is larger than ${MAX_DOCUMENT_BYTES} bytes`);
+    if (Number(res.headers.get("content-length") ?? "0") > MAX_DOCUMENT_BYTES) throw tooBig();
+    let text: string;
+    if (res.body && typeof res.body.getReader === "function") {
+      // Stop reading at the cap, so a hostile server can't make us hold a huge body in memory.
+      const reader = res.body.getReader();
+      const chunks: Uint8Array[] = [];
+      let size = 0;
+      for (;;) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        size += value.byteLength;
+        if (size > MAX_DOCUMENT_BYTES) {
+          await reader.cancel().catch(() => {});
+          throw tooBig();
+        }
+        chunks.push(value);
+      }
+      const all = new Uint8Array(size);
+      let at = 0;
+      for (const c of chunks) {
+        all.set(c, at);
+        at += c.byteLength;
+      }
+      text = new TextDecoder().decode(all);
+    } else {
+      text = await res.text();
+      if (Buffer.byteLength(text) > MAX_DOCUMENT_BYTES) throw tooBig();
+    }
     const cc = res.headers.get("cache-control") ?? "";
     const m = /max-age=(\d+)/i.exec(cc);
     return { json: JSON.parse(text), ...(m ? { maxAgeMs: parseInt(m[1]!, 10) * 1000 } : {}) };

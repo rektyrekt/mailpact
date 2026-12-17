@@ -30,6 +30,8 @@
     // Web pages allowed to send the "Get an invite" waitlist form (service/site).
     "MPS_SITE_ORIGINS": "https://carrierbots.com,https://www.carrierbots.com",
     "MPS_CUSTOM_DOMAINS": "off",
+    // The web inbox (owners sign in with an emailed link). Served only on this address.
+    "MPS_WEB_ORIGIN": "https://app.carrierbots.com",
     // About 100 a day keeps the month under 3,000 (see the 30-day cap below).
     "MPS_LIMIT_OUTSIDE_SENDS_PER_DAY": "90",
     // 256 KB. Bigger messages take more computing time than the free plan's
@@ -58,6 +60,7 @@
   "triggers": { "crons": ["*/5 * * * *"] },
   "routes": [
     { "pattern": "api.carrierbots.com", "custom_domain": true },
-    { "pattern": "status.carrierbots.com", "custom_domain": true }
+    { "pattern": "status.carrierbots.com", "custom_domain": true },
+    { "pattern": "app.carrierbots.com", "custom_domain": true }
   ]
 }
