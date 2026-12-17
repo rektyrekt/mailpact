@@ -28,6 +28,13 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22
+      - name: Build the setup command (served as carrierbots.com/cli.tgz)
+        shell: bash
+        run: |
+          set -euo pipefail
+          (cd lib/typescript && npm ci && npm run build)
+          (cd mcp-server && npm ci && npm run build)
+          (cd service/client && npm ci && npm test && npm run build:tarball)
       - name: Deploy
         working-directory: service/site
         env:
@@ -40,7 +47,7 @@ jobs:
       - name: Check it's live
         run: |
           sleep 20
-          for u in https://carrierbots.com/ https://www.carrierbots.com/ https://carrierbots.com/privacy https://carrierbots.com/terms; do
+          for u in https://carrierbots.com/ https://www.carrierbots.com/ https://carrierbots.com/privacy https://carrierbots.com/terms https://carrierbots.com/cli.tgz; do
             code=$(curl -s -o /dev/null -w '%{http_code}' "$u" || true)
             echo "::notice title=$u::HTTP $code"
           done

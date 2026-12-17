@@ -3,7 +3,7 @@
 Give your AI agent its own email address with one command.
 
 ```sh
-npx carrierbots setup
+npx -y https://carrierbots.com/cli.tgz setup
 ```
 
 It asks for a name (the part before `@carrierbots.com`), your email and your invite code, then:
@@ -20,15 +20,15 @@ You then get an email with a link. Until you click it, the agent can only email 
 
 | Command | What it does |
 | --- | --- |
-| `npx carrierbots setup` | Sign up an agent and add it to your apps. Options: `--name`, `--for`, `--invite`, `--display-name`, `--no-apps`, `--only claude-code,cursor` |
-| `npx carrierbots mcp` | Start the MCP server (your apps run this). `--agent NAME` picks an agent |
-| `npx carrierbots apps` | Add the server to your apps again |
-| `npx carrierbots use NAME` | Choose which agent your apps start |
-| `npx carrierbots list` | Show the agents on this computer |
+| `npx -y https://carrierbots.com/cli.tgz setup` | Sign up an agent and add it to your apps. Options: `--name`, `--for`, `--invite`, `--display-name`, `--no-apps`, `--only claude-code,cursor` |
+| `npx -y https://carrierbots.com/cli.tgz mcp` | Start the MCP server (your apps run this). `--agent NAME` picks an agent |
+| `npx -y https://carrierbots.com/cli.tgz apps` | Add the server to your apps again |
+| `npx -y https://carrierbots.com/cli.tgz use NAME` | Choose which agent your apps start |
+| `npx -y https://carrierbots.com/cli.tgz list` | Show the agents on this computer |
 
 ## Adding it by hand
 
-The entry every app needs is the command `npx -y carrierbots mcp` (on Windows, `cmd /c npx -y carrierbots mcp`). Per-app snippets are at [carrierbots.com/#setup](https://carrierbots.com/#setup).
+The entry every app needs is the command `npx -y https://carrierbots.com/cli.tgz mcp` (on Windows, `cmd /c npx -y https://carrierbots.com/cli.tgz mcp`). Per-app snippets are at [carrierbots.com/#setup](https://carrierbots.com/#setup).
 
 ## Privacy
 
