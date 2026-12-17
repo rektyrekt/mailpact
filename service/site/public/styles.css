@@ -28,7 +28,7 @@ nav{display:flex;align-items:center;justify-content:space-between;gap:16px;flex-
 .links{display:flex;align-items:center;gap:22px;flex-wrap:wrap;font-weight:600}
 .links a{text-decoration:none;padding:10px 0}
 .links a:hover{text-decoration:underline;text-underline-offset:4px}
-.links .pill{background:#fff;color:var(--blue);padding:10px 18px;border-radius:999px}
+.links .pill{background:#fff;color:var(--blue);padding:10px 18px;border-radius:999px;min-height:44px;display:inline-flex;align-items:center}
 .links .pill:hover{text-decoration:none;background:var(--sun);color:#0d1330}
 @media(max-width:760px){.links a:not(.pill){display:none}}
 .hero-grid{display:grid;grid-template-columns:minmax(0,6fr) minmax(0,5fr);gap:clamp(28px,5vw,72px);align-items:center;margin-top:clamp(36px,6vw,80px)}
@@ -91,7 +91,7 @@ nav{display:flex;align-items:center;justify-content:space-between;gap:16px;flex-
 .rules div{background:var(--tint);border-radius:14px;padding:22px}
 
 /* mailpact band */
-.dark{background:#0b0f2a;color:#eef0ff}
+.dark{background:light-dark(#0b0f2a,#050817);color:#eef0ff}
 .dark a{color:var(--sun)}
 .facts{list-style:none;margin:0;padding:0;display:grid;gap:14px}
 .facts li{border-left:4px solid var(--sun);padding:4px 0 4px 18px}
@@ -99,7 +99,7 @@ nav{display:flex;align-items:center;justify-content:space-between;gap:16px;flex-
 .facts span{color:#b9bfe0}
 
 /* faq */
-.faq{max-width:860px}
+.faq>*{max-width:860px}
 details{border-bottom:1px solid var(--line);padding:6px 0}
 summary{cursor:pointer;font-weight:700;font-size:19px;padding:12px 0;list-style-position:outside}
 details p{margin-top:4px}
@@ -118,10 +118,21 @@ footer{padding-block:28px}
 /* privacy and terms pages */
 .hero.slim{padding-bottom:clamp(36px,5vw,56px)}
 .hero.slim h1{margin-top:clamp(28px,5vw,56px)}
-.doc{max-width:760px}
+.doc>*{max-width:760px}
 .doc h2{font-size:clamp(24px,3vw,30px);margin:36px 0 12px}
 .doc h3{margin-top:20px}
 .doc ul{padding-left:22px;margin:0 0 14px}
 .doc li{margin-bottom:6px}
 .doc a{color:var(--blue)}
 :root[data-theme=dark] .doc a,.doc a{color:light-dark(var(--blue),var(--sun))}
+
+/* small phones */
+@media(max-width:420px){
+  nav{flex-wrap:nowrap}
+  .brand{font-size:19px}
+  .brand svg{width:28px;height:28px}
+  .links .pill{padding:8px 14px;font-size:15px}
+  .cmd{padding-left:14px}
+  .cmd code{font-size:15px}
+  .copy{padding:0 12px}
+}
