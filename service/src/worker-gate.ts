@@ -25,7 +25,7 @@ function refuse(status: number, code: string, message: string): Response {
   });
 }
 
-// Routes that create things or can make the service send mail (the waitlist is planned).
+// Routes that create things or can make the service send mail.
 const SENSITIVE = /^\/(v0\/accounts$|v0\/agent-signup|v0\/abuse$|v0\/waitlist$|claim\/)/;
 
 /**
@@ -39,7 +39,7 @@ export async function gate(req: Request, env: GateEnv): Promise<Response | undef
   const who = ipBucket(req.headers.get("cf-connecting-ip") ?? "unknown");
   if (env.RATE_LIMIT && !(await env.RATE_LIMIT.limit({ key: who })).success)
     return refuse(429, "rate_limited", "Too many requests from your network. Wait a minute and try again.");
-  if (SENSITIVE.test(url.pathname) && req.method !== "GET" && env.SIGNUP_LIMIT && !(await env.SIGNUP_LIMIT.limit({ key: who })).success)
+  if (SENSITIVE.test(url.pathname) && req.method !== "GET" && req.method !== "OPTIONS" && env.SIGNUP_LIMIT && !(await env.SIGNUP_LIMIT.limit({ key: who })).success)
     return refuse(429, "rate_limited", "Too many sign-up or report requests from your network. Wait a minute and try again.");
   return undefined;
 }

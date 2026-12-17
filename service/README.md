@@ -45,6 +45,8 @@ npx mailpact-service admin invite   # sign-ups are invite-only by default: this 
 
 Sign-ups are **invite-only by default** (`MPS_SIGNUPS=invite`). A new account (`POST /v0/accounts`) and an agent self-signup (`POST /v0/agent-signup`) both need an unused invite code in the `invite` field; each code works once. The operator makes codes with `mailpact-service admin invite [note]`, or, where there is no shell (the Cloudflare deployment), with `POST /v0/admin/invites` and the `MPS_ADMIN_SECRET`. `GET /v0/admin/invites` lists them (who used each one, never the codes). Set `MPS_SIGNUPS=open` to let anyone sign up.
 
+**Waitlist.** `POST /v0/waitlist` with `{"email": "..."}` is what the homepage's "Get an invite" form calls. It stores only the email and the time, never sends mail, answers the same for a repeat, and is capped (`MPS_LIMIT_WAITLIST_PER_DAY`, default 500; `MPS_LIMIT_WAITLIST_PER_IP_PER_DAY`, default 20 per network; `MPS_LIMIT_WAITLIST_MAX`, default 50,000). Browsers may call it only from the exact origins in `MPS_SITE_ORIGINS` (comma-separated, no cookies). The operator lists it with `GET /v0/admin/waitlist` and removes someone with `DELETE /v0/admin/waitlist/{email}`.
+
 ## Agents can sign themselves up
 
 An agent with no person at the keyboard can get its own inbox. Mailpact says every agent names a responsible person, so the agent must give its owner's email address, and the owner stays in control:
@@ -143,6 +145,7 @@ Errors look like `{"error": {"code": "daily_limit", "message": "...", ...}}`.
 | `MPS_LIMIT_SENDS_PER_INBOX_PER_DAY` etc. | see above | Any limit, named after the field in `src/config.ts` |
 | `MPS_TRUST_PROXY` | `false` | Read the client IP from `X-Forwarded-For` (only behind your own proxy) |
 | `MPS_SIGNUPS` | `invite` | `invite` (sign-ups need an invite code) or `open` |
+| `MPS_SITE_ORIGINS` | (none) | Web pages allowed to send the waitlist form, e.g. `https://carrierbots.com,https://www.carrierbots.com` |
 | `MPS_ADMIN_SECRET` | unset | 32+ characters; opens the operator routes `/v0/admin/...` (invites, DNS records, reports, suspend) |
 | `MPS_DKIM_PRIVATE_KEY` | unset | RSA private key (PEM; `\n` allowed for line breaks) for the service domain's DKIM, used only on the first start. Unset: the service makes one |
 | `MPS_INBOUND_SECRET` | unset | 32+ characters; opens `POST /v0/inbound/raw`, where another service (such as a Cloudflare Email Worker) hands over incoming mail |

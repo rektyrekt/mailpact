@@ -1,0 +1,35 @@
+{
+  "name": "carrierbots",
+  "version": "0.1.0",
+  "description": "Give your AI agent its own email address with one command. Sets up a CarrierBots inbox and adds it to Claude, Cursor, VS Code and Windsurf.",
+  "license": "Apache-2.0",
+  "type": "module",
+  "bin": {
+    "carrierbots": "./bin/carrierbots.mjs"
+  },
+  "files": [
+    "bin",
+    "src",
+    "README.md",
+    "LICENSE"
+  ],
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "test": "node --test"
+  },
+  "homepage": "https://carrierbots.com",
+  "keywords": [
+    "mcp",
+    "email",
+    "ai-agents",
+    "mailpact",
+    "claude",
+    "cursor"
+  ],
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "^1.32.2",
+    "mailpact-mcp": "file:../../mcp-server"
+  }
+}

@@ -1,0 +1,16 @@
+// The CarrierBots homepage: static files only, served by Cloudflare for free.
+// No server code runs here. Deployed by .github/workflows/deploy-site.yml.
+// The email service itself is a separate Worker on api.carrierbots.com.
+{
+  "name": "carrierbots-site",
+  "compatibility_date": "2026-11-01",
+  "workers_dev": false,
+  "assets": {
+    "directory": "./public",
+    "not_found_handling": "404-page"
+  },
+  "routes": [
+    { "pattern": "carrierbots.com", "custom_domain": true },
+    { "pattern": "www.carrierbots.com", "custom_domain": true }
+  ]
+}

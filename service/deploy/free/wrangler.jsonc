@@ -27,6 +27,8 @@
     // Workers Paid ($5/month) with the domain onboarded for Email Sending: anyone.
     "MPS_OUTBOUND": "cloudflare",
     "MPS_SIGNUPS": "invite",
+    // Web pages allowed to send the "Get an invite" waitlist form (service/site).
+    "MPS_SITE_ORIGINS": "https://carrierbots.com,https://www.carrierbots.com",
     "MPS_CUSTOM_DOMAINS": "off",
     // About 100 a day keeps the month under 3,000 (see the 30-day cap below).
     "MPS_LIMIT_OUTSIDE_SENDS_PER_DAY": "90",

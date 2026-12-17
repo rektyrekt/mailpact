@@ -1,0 +1,46 @@
+name: Deploy CarrierBots homepage
+
+# Publishes the static homepage in service/site/public to carrierbots.com and
+# www.carrierbots.com, as a Cloudflare Worker that serves files only (free).
+# Start it from the Actions tab: "Deploy CarrierBots homepage" -> "Run workflow".
+# Uses the same CLOUDFLARE_API_TOKEN secret as the service deploy.
+# It never touches the email service, its DNS or its mail records.
+
+on:
+  workflow_dispatch:
+
+env:
+  WRANGLER_SEND_METRICS: "false"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: deploy-site
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Deploy
+        working-directory: service/site
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+        run: |
+          set -euo pipefail
+          CLOUDFLARE_ACCOUNT_ID=$(curl -fsS -H "Authorization: Bearer $CLOUDFLARE_API_TOKEN" https://api.cloudflare.com/client/v4/accounts | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>console.log(JSON.parse(s).result[0].id))')
+          export CLOUDFLARE_ACCOUNT_ID
+          npx --yes wrangler@4 deploy
+      - name: Check it's live
+        run: |
+          sleep 20
+          for u in https://carrierbots.com/ https://www.carrierbots.com/; do
+            code=$(curl -s -o /dev/null -w '%{http_code}' "$u" || true)
+            echo "::notice title=$u::HTTP $code"
+          done

@@ -180,6 +180,25 @@ export class MailService {
     }
   }
 
+  /**
+   * Waitlist: someone asks for an invite from the website. Stores only the
+   * email and the time, sends no mail (so it can't be used to mail strangers),
+   * and answers the same whether or not the email was already there.
+   */
+  joinWaitlist(input: { email?: unknown }, rawIp: string): { joined: true } {
+    const l = this.cfg.limits;
+    if (!isEmail(input.email)) throw new ApiError(400, "invalid_email", "Send a valid email address as \"email\" (at most 254 characters)");
+    const email = input.email.trim().toLowerCase();
+    const day = utcDay(this.now());
+    const net = `waitlist-ip:${ipBucket(rawIp)}`;
+    if (this.store.usage(net, day) >= l.waitlistPerIpPerDay) throw new ApiError(429, "waitlist_limit", "Too many waitlist sign-ups from this network today. Try again tomorrow.", { resets_at: nextReset(this.now()) });
+    this.store.addUsage(net, day);
+    if (l.waitlistPerDay <= 0 || this.store.usage("waitlist", day) >= l.waitlistPerDay || this.store.waitlistSize() >= l.waitlistMax)
+      throw new ApiError(429, "waitlist_full", "The waitlist is full for today. Try again tomorrow.", { resets_at: nextReset(this.now()) });
+    if (this.store.addToWaitlist(email, this.now())) this.store.addUsage("waitlist", day);
+    return { joined: true };
+  }
+
   /** In invite mode, refuse a signup without an unused invite code. Returns the code's hash to mark used later. */
   private checkInvite(invite: unknown): string | null {
     if (this.cfg.signups === "open") return null;
