@@ -8,7 +8,7 @@ import { SMTPServer } from "smtp-server";
 import { afterEach, describe, expect, it } from "vitest";
 import { dohResolver, txtChunks } from "../src/doh.js";
 import { SocketSmtpTransport, dataBlock } from "../src/smtp-client.js";
-import { connectionInfo, handleEmail } from "../src/worker-email.js";
+import { connectionInfo, forwardToOperator, handleEmail } from "../src/worker-email.js";
 
 let server: SMTPServer | undefined;
 afterEach(async () => {
@@ -130,5 +130,16 @@ describe("Cloudflare email handler", () => {
     const big = msg("a@agents.test");
     await handleEmail(big, "s", async () => new Response(null), 10);
     expect(big.rejected).toMatch(/too large/);
+  });
+
+  it("forwards stored abuse@ and postmaster@ mail to the operator, and nothing else", async () => {
+    const sent: string[] = [];
+    const fwd = (to: string, fail = false) => Object.assign(msg(to), { forward: async (r: string) => { if (fail) throw new Error("unverified"); sent.push(`${to}>${r}`); } });
+    expect(await forwardToOperator(fwd("Abuse@agents.test"), "op@example.org", "agents.test")).toBe(true);
+    expect(await forwardToOperator(fwd("postmaster@agents.test"), "op@example.org", "agents.test")).toBe(true);
+    expect(await forwardToOperator(fwd("a@agents.test"), "op@example.org", "agents.test")).toBe(false);
+    expect(await forwardToOperator(fwd("abuse@agents.test"), undefined, "agents.test")).toBe(false);
+    expect(await forwardToOperator(fwd("abuse@agents.test", true), "op@example.org", "agents.test")).toBe(false);
+    expect(sent).toEqual(["Abuse@agents.test>op@example.org", "postmaster@agents.test>op@example.org"]);
   });
 });

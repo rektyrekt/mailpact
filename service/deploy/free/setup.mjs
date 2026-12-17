@@ -177,6 +177,24 @@ async function setupEmailSending(zoneId) {
   }
 }
 
+/**
+ * Mail to abuse@ and postmaster@ is forwarded to OPERATOR_EMAIL, which
+ * Cloudflare only allows to a verified Email Routing destination address.
+ * Reports whether it is verified, without printing the address (public log).
+ */
+async function checkOperatorForward(accountId) {
+  const op = process.env.OPERATOR_EMAIL?.trim().toLowerCase();
+  if (!op) return "off (no OPERATOR_EMAIL secret)";
+  try {
+    const list = await cf("GET", `/accounts/${accountId}/email/routing/addresses?per_page=50`);
+    const hit = (Array.isArray(list) ? list : []).find((a) => a.email?.toLowerCase() === op);
+    if (hit?.verified) return "on (operator address is verified)";
+    return "NOT working yet: the OPERATOR_EMAIL address isn't a verified destination in Cloudflare (Email Routing > Destination addresses)";
+  } catch (e) {
+    return `on, but couldn't check the operator address is verified (${e.message})`;
+  }
+}
+
 async function setupEmailRouting(zoneId) {
   console.log("Cloudflare Email Routing (receiving)...");
   let er = await cf("GET", `/zones/${zoneId}/email/routing`).catch(() => null);
@@ -246,6 +264,9 @@ async function ensureWorkersSubdomain(accountId) {
 
 function deployWorker() {
   const secrets = { MPS_INBOUND_SECRET: INBOUND_SECRET, MPS_ADMIN_SECRET: ADMIN_SECRET, ...(USE_RESEND ? { MPS_RELAY_PASSWORD: process.env.RESEND_API_KEY } : {}) };
+  // Mail to abuse@ and postmaster@ is also forwarded to the operator. A
+  // secret, so the address never shows in the code or this public log.
+  if (process.env.OPERATOR_EMAIL) secrets.MPS_OPERATOR_EMAIL = process.env.OPERATOR_EMAIL;
   // The domain's DKIM key ("the service's signature stamp"). Made here, once,
   // because making it inside the Worker takes more computing time than the
   // free plan allows. Later deploys keep the one the Worker already has.
@@ -372,6 +393,7 @@ async function deploy() {
   await setupEmailRouting(z.id);
   const sending = await setupEmailSending(z.id);
   notice("Email Sending", sending);
+  notice("abuse@ and postmaster@ forwarding", await checkOperatorForward(acct.id));
   const dnsOk = await serviceDns(z.id);
   if (dnsOk) await sleep(POLL_MS / 6); // let DNS answer the new records
   const live = await smokeTest();
