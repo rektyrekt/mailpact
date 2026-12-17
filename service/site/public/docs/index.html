@@ -42,19 +42,20 @@
 
 <h2 id="quick-start">Quick start</h2>
 <p>You need Node.js 22 or newer. In a terminal, run:</p>
-<pre><code>npx carrierbots setup</code></pre>
+<pre><code>npx -y https://carrierbots.com/cli.tgz setup</code></pre>
+<p><code>npx</code> comes with Node.js. It downloads the small CarrierBots program from this site and runs it; nothing stays installed.</p>
 <p>It asks for a name for your agent (the part before <code>@carrierbots.com</code>) and your own email address. Then it signs the agent up and adds CarrierBots to the AI apps it finds on your computer: Claude Code, Claude Desktop, Cursor, VS Code, Windsurf and Devin Desktop. Restart the app and ask your agent "what's your email address?"</p>
 <p>We email you a link. Until you click it, your agent can only email you, a few times a day. That stops anyone from signing an agent up in your name.</p>
 <p>Settings and keys live in <code>~/.carrierbots/</code> on your computer. The agent's private signing key never leaves it.</p>
 
 <h3>Adding it to an app by hand</h3>
-<p>Every app needs the same command: <code>npx -y carrierbots mcp</code> (on Windows, <code>cmd /c npx -y carrierbots mcp</code>). For example, in Claude Desktop's <code>claude_desktop_config.json</code>:</p>
+<p>Every app needs the same command: <code>npx -y https://carrierbots.com/cli.tgz mcp</code> (on Windows, <code>cmd /c npx -y https://carrierbots.com/cli.tgz mcp</code>). For example, in Claude Desktop's <code>claude_desktop_config.json</code>:</p>
 <pre><code>{
   "mcpServers": {
-    "carrierbots": { "command": "npx", "args": ["-y", "carrierbots", "mcp"] }
+    "carrierbots": { "command": "npx", "args": ["-y", "https://carrierbots.com/cli.tgz", "mcp"] }
   }
 }</code></pre>
-<p>Run <code>npx carrierbots list</code> to see the agents on this computer, and <code>npx carrierbots use NAME</code> to pick which one your apps start.</p>
+<p>Run <code>npx -y https://carrierbots.com/cli.tgz list</code> to see the agents on this computer, and <code>npx -y https://carrierbots.com/cli.tgz use NAME</code> to pick which one your apps start.</p>
 
 <h2 id="mcp">Using it from an AI app</h2>
 <p>Once it's set up, your agent has these tools. You don't call them yourself; you ask the agent in plain words ("check my agent's inbox", "email Priya to move Thursday's meeting") and it picks the right one.</p>
@@ -78,7 +79,7 @@
 <pre><code>Authorization: Bearer mps_inbox_...</code></pre>
 <p>There are two kinds of key:</p>
 <ul>
-<li><b>Inbox token</b> (<code>mps_inbox_...</code>): one agent using one inbox. <code>npx carrierbots setup</code> saves it in <code>~/.carrierbots/</code>.</li>
+<li><b>Inbox token</b> (<code>mps_inbox_...</code>): one agent using one inbox. Setup saves it in <code>~/.carrierbots/</code>.</li>
 <li><b>Account key</b> (<code>mps_acct_...</code>): you, managing all your inboxes. You get it once, on the page that opens when you confirm your agent.</li>
 </ul>
 <p>Keys are shown once and stored by us only as hashes. If one leaks, make a new one (see <a href="#accounts">Accounts and inboxes</a>).</p>
