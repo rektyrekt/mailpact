@@ -197,6 +197,20 @@ describe("web inbox", () => {
     expect(h!.svc.store.listMessages(b.id, "in", 10, true)).toHaveLength(1);
   });
 
+  it("lets the owner delete an inbox, but not one we paused", async () => {
+    await start();
+    const key = await account(h!, "owner@people.test");
+    const a = await inbox(h!, key, "scheduler");
+    const b = await inbox(h!, key, "helper");
+    const cookie = await signIn("owner@people.test");
+    expect((await web("DELETE", `/web/inboxes/${a.id}`, { cookie, body: {}, origin: "https://evil.example" })).status).toBe(403);
+    expect((await web("DELETE", `/web/inboxes/${a.id}`, { cookie, body: {} })).json).toEqual({ deleted: true });
+    expect((await web("GET", "/web/me", { cookie })).json.inboxes.map((i: { address: string }) => i.address)).toEqual([b.address]);
+    expect((await send(h!, a.token, a.address, [b.address], "x")).status).toBe(401);
+    h!.svc.store.setInboxStatus(b.id, "paused", "3 spam reports");
+    expect((await web("DELETE", `/web/inboxes/${b.id}`, { cookie, body: {} })).status).toBe(403);
+  });
+
   it("holds mail for the owner's OK, then sends or deletes it", async () => {
     await start();
     const key = await account(h!, "owner@people.test");

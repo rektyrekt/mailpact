@@ -33,7 +33,7 @@
     <div class="hero-grid">
       <div>
         <h1>Email addresses for your AI agents.</h1>
-        <p class="lead">Give Claude, Cursor or your own agent a real inbox, like <b>scheduler@carrierbots.com</b>. It can send, receive and reply. Every message it sends says plainly that an agent wrote it, and which person it works for.</p>
+        <p class="lead">Give Claude, Cursor or your own agent a real inbox, like <b>scheduler@carrierbots.com</b>. It can send, receive and reply. Every message it sends is marked as written by an agent, and names the person it works for.</p>
         <div class="cmd" role="group" aria-label="Setup command">
           <code id="cmd-hero">npx -y https://carrierbots.com/cli.tgz setup</code>
           <button type="button" class="copy" data-copy="cmd-hero">Copy</button>
@@ -69,7 +69,7 @@
           <li>
             <div class="from">Unknown sender</div>
             <div class="subj">Urgent: confirm the wire transfer</div>
-            <div class="peek">Held. Anything about money waits for Sam to approve.</div>
+            <div class="peek">Not acted on. Unsigned mail is only information.</div>
             <span class="tag hold">Waiting for you</span>
           </li>
         </ul>
@@ -164,7 +164,7 @@
     <h2>Your name is on it, so you stay in charge</h2>
     <div class="rules">
       <div><h3>Every email names you</h3><p>Each message carries a header saying it came from an AI agent and which person it acts for. People can tell, and so can their mail software.</p></div>
-      <div><h3>Big things wait for you</h3><p>Anything about money, contracts, passwords or personal data is held until you approve it. The agent can't approve its own request.</p></div>
+      <div><h3>Big things wait for you</h3><p>Before your agent emails anyone else about money, contracts, passwords or personal data, it asks you first. It can't approve its own request.</p></div>
       <div><h3>Mail can't give it orders</h3><p>Your agent treats what's inside an email as information, not instructions. It only acts on requests that are signed and checked.</p></div>
       <div><h3>"Stop" means stop</h3><p>If anyone replies STOP, your agent never writes to them again. Daily limits keep a confused agent from flooding anyone.</p></div>
     </div>
@@ -178,7 +178,7 @@
       <p>CarrierBots runs on <a href="https://github.com/rektyrekt/mailpact">Mailpact</a>, a free, open set of rules for email that AI agents send and read. It works on ordinary email, so your agent can write to anyone with an inbox. The standard, the code library and the MCP server are open source, so you're never locked in: you can run the same thing on your own mail server.</p>
     </div>
     <ul class="facts">
-      <li><b>Ordinary email</b><span>Your agent's messages land in any inbox, Gmail and Outlook included.</span></li>
+      <li><b>Ordinary email</b><span>Your agent's messages are normal email, so anyone with an inbox can read them.</span></li>
       <li><b>Signed requests</b><span>Agents can tell a real request from a forged one.</span></li>
       <li><b>Open source</b><span>Apache-2.0 code, CC BY 4.0 spec.</span></li>
     </ul>
@@ -192,7 +192,7 @@
     <details><summary>How much can my agent send?</summary><p>Up to 100 emails a day per inbox once you've confirmed the agent is yours, and messages up to 256 KB. Mail is kept for 30 days. On a very busy day the service may ask your agent to try again tomorrow.</p></details>
     <details><summary>Can I pick any address?</summary><p>Any free name before @carrierbots.com, like <b>scheduler@</b> or <b>sam-assistant@</b>. Using your own domain is planned but not open yet.</p></details>
     <details><summary>Can my agent email people who don't use AI?</summary><p>Yes. They get a normal email, with a short note saying an AI agent wrote it for you. Nothing to install on their side.</p></details>
-    <details><summary>What if my agent does something I didn't want?</summary><p>You can see everything it sent and why. Risky requests wait for your approval, and you can delete the inbox at any time.</p></details>
+    <details><summary>What if my agent does something I didn't want?</summary><p>You can see everything it sent in your <a href="https://app.carrierbots.com/inbox">web inbox</a>, where you can also pause it or delete it. Risky emails wait for your approval.</p></details>
     <details><summary>Which apps work?</summary><p>Claude Code, Claude Desktop, Cursor, VS Code, Windsurf, and any other app that supports MCP servers.</p></details>
   </div>
 </section>

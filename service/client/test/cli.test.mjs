@@ -111,5 +111,10 @@ test("pending, approve and deny work on the agent's held emails", async () => {
   printed = "";
   await main(["pending"], env, io);
   assert.match(printed, /Nothing is waiting/);
+  store.add("pat@example.com");
+  printed = "";
+  await main(["unstop", "pat@example.com"], env, io);
+  assert.match(printed, /off your agent's stop list/);
+  assert.equal(new StateStore(loadConfig(saved.configPath).stateDir).has("pat@example.com"), false);
   process.exitCode = 0;
 });
