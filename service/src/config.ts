@@ -72,6 +72,8 @@ export interface Limits {
   webLoginsPerEmailPerDay: number;
   /** Web inbox sign-in requests from one network per UTC day. */
   webLoginsPerIpPerDay: number;
+  /** Web inbox sign-in emails for everyone together per UTC day (its own budget, so logins can't use up sign-up mail). */
+  webLoginMailsPerDay: number;
   /** Days a web inbox session lasts. */
   webSessionDays: number;
 }
@@ -82,6 +84,7 @@ export const DEFAULT_LIMITS: Limits = {
   waitlistMax: 50_000,
   webLoginsPerEmailPerDay: 5,
   webLoginsPerIpPerDay: 20,
+  webLoginMailsPerDay: 20,
   webSessionDays: 7,
   sendsPerInboxPerDay: 100,
   sendsPerAccountPerDay: 300,

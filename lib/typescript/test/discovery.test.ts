@@ -88,6 +88,21 @@ describe("policy file", () => {
     await expect(fetchPolicy("https://acme.example/p.json", { fetch: fakeFetch({ "https://acme.example/p.json": { nope: 1 } }) })).rejects.toThrow(/Invalid/);
   });
 
+  it("stops reading a policy or keys file that is too big", async () => {
+    let pulled = 0;
+    const endless = new ReadableStream<Uint8Array>({
+      pull(c) {
+        pulled++;
+        c.enqueue(new Uint8Array(16 * 1024).fill(32));
+      },
+    });
+    const streaming = async () => ({ ok: true, status: 200, headers: { get: () => null }, text: async () => "", body: endless });
+    await expect(fetchPolicy("https://big.example/p.json", { fetch: streaming })).rejects.toThrow(/larger than/);
+    expect(pulled).toBeLessThan(10);
+    const declared = async () => ({ ok: true, status: 200, headers: { get: (n: string) => (n === "content-length" ? "99999999" : null) }, text: async () => "{}" });
+    await expect(fetchPolicy("https://big.example/p.json", { fetch: declared })).rejects.toThrow(/larger than/);
+  });
+
   it("discovers and caches for at most 24 hours", async () => {
     let now = 0;
     const calls: string[] = [];

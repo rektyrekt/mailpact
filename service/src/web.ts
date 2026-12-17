@@ -87,7 +87,8 @@ export function htmlToText(h: string): string {
 
 /** dkim/spf/dmarc results from the Authentication-Results header this service wrote (not any other). */
 function authResults(headers: { name: string; value: string }[], authservId: string): Record<string, string> {
-  const ours = headers.find((h) => h.name.toLowerCase() === "authentication-results" && h.value.trim().toLowerCase().startsWith(authservId.toLowerCase()));
+  // The first token (before any ";" or space) must be exactly our authserv-id.
+  const ours = headers.find((h) => h.name.toLowerCase() === "authentication-results" && h.value.trim().split(/[;\s]/)[0]!.toLowerCase() === authservId.toLowerCase());
   const out: Record<string, string> = {};
   if (!ours) return out;
   for (const m of ours.value.matchAll(/\b(dkim|spf|dmarc)=([a-z]+)/gi)) if (!out[m[1]!.toLowerCase()]) out[m[1]!.toLowerCase()] = m[2]!.toLowerCase();
@@ -116,7 +117,8 @@ async function verifyIntent(svc: MailService, raw: Uint8Array, p: ReturnType<typ
     if (hit && hit.until > svc.now()) keys = hit.keys;
     else {
       try {
-        const resolveTxt = async (name: string) => ((await svc.resolver(name, "TXT")) as unknown[]).map((r) => (Array.isArray(r) ? (r as string[]) : [String(r)]));
+        const within5s = <T>(p: Promise<T>) => Promise.race([p, new Promise<never>((_, no) => setTimeout(() => no(new Error("DNS lookup timed out")), 5000))]);
+        const resolveTxt = async (name: string) => ((await within5s(svc.resolver(name, "TXT"))) as unknown[]).map((r) => (Array.isArray(r) ? (r as string[]) : [String(r)]));
         const d = await discover(domain, { resolveTxt, timeoutMs: 5000 });
         keys = d.policy?.keys ? await fetchKeys(d.policy.keys, { timeoutMs: 5000 }) : null;
       } catch {

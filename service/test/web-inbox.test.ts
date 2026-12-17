@@ -46,13 +46,19 @@ async function web(method: string, path: string, opts: { cookie?: string; body?:
   return { status: res.status, json, text, headers: res.headers };
 }
 
+async function login(email: string) {
+  const r = await web("POST", "/web/login", { body: { email } });
+  await h!.svc.idle(); // the link is emailed after the answer
+  return r;
+}
+
 function linkFor(to: string): string {
   const m = [...h!.transport.sent].reverse().find((s) => s.to.includes(to) && s.raw.includes("/inbox/login#"));
   return /\/inbox\/login#([A-Za-z0-9_-]+)/.exec(m?.raw ?? "")?.[1] ?? "";
 }
 
 async function signIn(email: string): Promise<string> {
-  expect((await web("POST", "/web/login", { body: { email } })).status).toBe(200);
+  expect((await login(email)).status).toBe(200);
   const r = await web("POST", "/web/login/finish", { body: { token: linkFor(email) } });
   expect(r.status).toBe(200);
   const cookie = r.headers.get("set-cookie") ?? "";
@@ -99,7 +105,7 @@ describe("web inbox", () => {
 
     // Unknown address: same answer, no mail.
     const before = h!.transport.sent.length;
-    const unknown = await web("POST", "/web/login", { body: { email: "nobody@people.test" } });
+    const unknown = await login("nobody@people.test");
     expect(unknown.status).toBe(200);
     expect(h!.transport.sent.length).toBe(before);
 
@@ -125,7 +131,7 @@ describe("web inbox", () => {
   it("links expire after 15 minutes and sessions after 7 days", async () => {
     await start();
     await account(h!, "owner@people.test");
-    await web("POST", "/web/login", { body: { email: "owner@people.test" } });
+    await login("owner@people.test");
     h!.now.t += 16 * 60_000;
     expect((await web("POST", "/web/login/finish", { body: { token: linkFor("owner@people.test") } })).status).toBe(400);
     const cookie = await signIn("owner@people.test");
@@ -137,10 +143,23 @@ describe("web inbox", () => {
     await start({ webLoginsPerEmailPerDay: 2, webLoginsPerIpPerDay: 4 });
     await account(h!, "owner@people.test");
     const count = () => h!.transport.sent.filter((s) => s.raw.includes("/inbox/login#")).length;
-    for (let i = 0; i < 3; i++) await web("POST", "/web/login", { body: { email: "owner@people.test" } });
+    for (let i = 0; i < 3; i++) await login("owner@people.test");
     expect(count()).toBe(2);
     expect((await web("POST", "/web/login", { body: { email: "owner@people.test" } })).status).toBe(200);
     expect((await web("POST", "/web/login", { body: { email: "owner@people.test" } })).json.error.code).toBe("login_limit");
+  });
+
+  it("sign-in mail has its own daily budget and never eats sign-up mail", async () => {
+    await start({ webLoginMailsPerDay: 1, systemMailsPerDay: 3 });
+    await account(h!, "owner@people.test");
+    await account(h!, "second@people.test", "198.51.100.2");
+    const count = () => h!.transport.sent.filter((s) => s.raw.includes("/inbox/login#")).length;
+    await login("owner@people.test");
+    const r = await login("second@people.test"); // over the login budget: same answer, no mail
+    expect(r.status).toBe(200);
+    expect(count()).toBe(1);
+    // Sign-up mail still has its own room (2 confirmation codes used of 3).
+    await account(h!, "third@people.test", "198.51.100.3");
   });
 
   it("refuses changes from other sites, and anything that isn't JSON", async () => {

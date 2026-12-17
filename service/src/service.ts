@@ -675,15 +675,32 @@ export class MailService {
     this.store.addUsage(net, day);
     if (!this.store.accountsOfOwner(email).some((a) => a.status === "active" || a.origin === "person")) return;
     if (this.store.usage(`web-login:${email}`, day) >= L.webLoginsPerEmailPerDay) return;
-    this.checkSystemMailBudget();
+    // Its own daily budget, apart from sign-up mail; when it is used up we answer the same as always.
+    if (L.webLoginMailsPerDay <= 0 || this.store.usage("web-login-mail", day) >= L.webLoginMailsPerDay || this.outsideBudgetLeft() < 1) return;
     this.store.addUsage(`web-login:${email}`, day);
+    this.store.addUsage("web-login-mail", day);
     const token = randomBytes(32).toString("base64url");
     this.store.insertWebLogin(sha256(token), email, this.now());
-    await this.sendSystemMail(
-      email,
-      `Sign in to ${this.cfg.serviceName}`,
-      `Hello,\n\nUse this link to open your ${this.cfg.serviceName} inbox. It works once, for ${WEB_LOGIN_MINUTES} minutes:\n\n${this.cfg.webOrigin}/inbox/login#${token}\n\nIf you did not ask for it, you can ignore this email: nobody can sign in without the link.\n`,
+    // Sent after we answer, so the answer takes as long whether or not the email has an account.
+    this.background(
+      this.sendSystemMail(
+        email,
+        `Sign in to ${this.cfg.serviceName}`,
+        `Hello,\n\nUse this link to open your ${this.cfg.serviceName} inbox. It works once, for ${WEB_LOGIN_MINUTES} minutes:\n\n${this.cfg.webOrigin}/inbox/login#${token}\n\nIf you did not ask for it, you can ignore this email: nobody can sign in without the link.\n`,
+        { ownBudget: true },
+      ),
     );
+  }
+
+  private readonly pending = new Set<Promise<unknown>>();
+  /** Work that finishes after the answer (errors are logged, never shown). */
+  private background(p: Promise<unknown>): void {
+    const q = p.catch((e) => console.log(`background task failed: ${(e as Error).message}`)).finally(() => this.pending.delete(q));
+    this.pending.add(q);
+  }
+  /** Wait for background work (tests, shutdown). */
+  async idle(): Promise<void> {
+    while (this.pending.size) await Promise.all([...this.pending]);
   }
 
   /** Trade a sign-in link for a session. Returns the session secret (for a cookie). */
@@ -890,7 +907,7 @@ export class MailService {
   }
 
   /** Mail the service itself sends (confirmation codes). Not agent mail, so no Mailpact headers. */
-  private async sendSystemMail(to: string, subject: string, text: string): Promise<boolean> {
+  private async sendSystemMail(to: string, subject: string, text: string, opts: { ownBudget?: boolean } = {}): Promise<boolean> {
     const from = `noreply@${this.cfg.serviceDomain}`;
     const raw = Buffer.from(
       [
@@ -909,10 +926,13 @@ export class MailService {
       "utf8",
     );
     const signed = await this.dkimSignFor(this.cfg.serviceDomain, raw, ["From", "To", "Subject", "Date", "Message-ID"]);
-    this.checkSystemMailBudget();
+    // Mail with its own daily cap (sign-in links) skips the shared sign-up mail budget, but never the 30-day money cap.
+    if (opts.ownBudget) {
+      if (this.outsideBudgetLeft() < 1) throw new ApiError(429, "service_busy", "This service can't send mail right now. Please try again tomorrow.");
+    } else this.checkSystemMailBudget();
     const res = await this.transport.deliver(signed, from, [to]);
     this.store.addUsage("send-outside", utcDay(this.now()), 1);
-    this.store.addUsage("system-mail", utcDay(this.now()), 1);
+    if (!opts.ownBudget) this.store.addUsage("system-mail", utcDay(this.now()), 1);
     return res.accepted.length > 0;
   }
 
