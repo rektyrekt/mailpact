@@ -180,7 +180,6 @@ export class MailService {
     }
   }
 
-  /** In invite mode, refuse a signup without an unused invite code. Returns the code's hash to mark used later. */
   /**
    * Waitlist: someone asks for an invite from the website. Stores only the
    * email and the time, sends no mail (so it can't be used to mail strangers),
@@ -200,6 +199,7 @@ export class MailService {
     return { joined: true };
   }
 
+  /** In invite mode, refuse a signup without an unused invite code. Returns the code's hash to mark used later. */
   private checkInvite(invite: unknown): string | null {
     if (this.cfg.signups === "open") return null;
     if (typeof invite !== "string" || !invite) throw new ApiError(403, "invite_required", `${this.cfg.serviceName} is invite-only for now. Ask the operator for an invite code and send it as "invite".`);
