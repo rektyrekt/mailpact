@@ -5,7 +5,7 @@
 // in, so nothing has to be published to the npm registry.
 // Usage: node scripts/build-tarball.mjs OUT_FILE   (default: ../site/public/cli.tgz)
 import { execFileSync } from "node:child_process";
-import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -40,5 +40,7 @@ copyFileSync(join(here, "README.md"), join(dir, "README.md"));
 copyFileSync(join(here, "LICENSE"), join(dir, "LICENSE"));
 const file = execFileSync("npm", ["pack", "--silent", "--pack-destination", dir], { cwd: dir, encoding: "utf8", shell: process.platform === "win32" }).trim().split("\n").pop();
 mkdirSync(dirname(out), { recursive: true });
-renameSync(join(dir, file), out);
+// Copy, not rename: the temp folder can be on another drive (Windows runners).
+copyFileSync(join(dir, file), out);
+rmSync(dir, { recursive: true, force: true });
 console.log(`Wrote ${out}`);
