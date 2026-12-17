@@ -79,7 +79,7 @@ export interface AgentOptions {
   sample?: () => string;
   now?: () => number;
   /** Pretend provider features: the owner's settings, and holding every send for the owner's OK. */
-  provider?: { disclosureLine?: boolean; hold?: boolean; status?: Record<string, unknown> };
+  provider?: { disclosureLine?: boolean; hold?: boolean; status?: Record<string, unknown>; newIds?: boolean };
   approveCommand?: string;
 }
 
@@ -107,6 +107,14 @@ export async function makeAgent(o: AgentOptions): Promise<Agent> {
     Object.assign(mailbox, {
       ownerSettings: async () => (p.disclosureLine === undefined ? {} : { disclosureLine: p.disclosureLine }),
       ...(p.status ? { providerStatus: async () => p.status } : {}),
+      ...(p.newIds
+        ? {
+            send: async (raw: string, env: { from: string; to: string[] }) => {
+              const r = await DirectoryMailbox.prototype.send.call(mailbox, raw, env);
+              return { ...r, messageIds: Object.fromEntries(env.to.map((t) => [t, `<new-${t}@provider.test>`])) };
+            },
+          }
+        : {}),
       ...(p.hold ? { send: async (_raw: string, env: { to: string[] }) => ({ accepted: [], rejected: [], held: env.to }) } : {}),
     });
   }

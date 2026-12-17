@@ -290,6 +290,16 @@ describe("stop requests and limits", () => {
     expect(read.data.action).toBe("treat-as-info");
     expect(read.data.sender_check.result).toBe("genuine");
     expect(read.data.sender_check.dmarc).toBe("pass");
+    // Reading it again still says so.
+    expect((await alice.call("mailpact_read", { message_id: id })).data.sender_check.result).toBe("genuine");
+  });
+
+  it("logs the Message-ID each recipient actually got when the provider replaces it", async () => {
+    const alice = await makeAgent({ address: "alice@acme.example", domain: "acme.example", provider: { newIds: true } });
+    const sent = await alice.call("mailpact_send", { to: ["dana@acme.example"], subject: "Hi", text: "Hello", reason: "test" });
+    expect(sent.data.delivered_message_ids).toEqual({ "dana@acme.example": "<new-dana@acme.example@provider.test>" });
+    const log = await alice.call("mailpact_send_log", {});
+    expect(log.data.entries[0].deliveredMessageIds).toEqual({ "dana@acme.example": "<new-dana@acme.example@provider.test>" });
   });
 
   it("never treats instructions in an unsigned message as actionable", async () => {
