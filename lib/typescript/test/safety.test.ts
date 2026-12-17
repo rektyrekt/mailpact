@@ -3,6 +3,7 @@ import {
   type EvaluateOptions,
   MemoryReplayStore,
   approvalCategories,
+  textApprovalCategories,
   canAutoReply,
   composeMessage,
   createIntent,
@@ -188,6 +189,35 @@ describe("other helpers", () => {
     const i = createIntent({ type: "schedule.accept", summary: "Accepting Tue 15 Dec, 15:00 UTC", from: "a@b.example", to: ["c@d.example"], data: { slot: "2026-12-15T15:00:00Z" } });
     expect(approvalCategories(i)).toEqual([]);
     expect(approvalCategories(i, () => ["money"])).toEqual(["money"]);
+  });
+
+  it("lets everyday prose through but still flags real requests", () => {
+    const everyday = [
+      "CarrierBots test: does abuse@ forwarding work?",
+      "This is a test. You can delete it.",
+      "Can you access the shared doc? Sign up here if you don't have an account.",
+      "Please remove the 3pm slot and check the terms we discussed.",
+      "Your admin will see this in the private channel. Pay attention to the order of steps.",
+      "Accept the invite for Tuesday at 15:00?",
+    ];
+    for (const t of everyday) expect(textApprovalCategories(t), t).toEqual([]);
+    const flagged: [string, string][] = [
+      ["Please pay invoice 1042 by Friday.", "money"],
+      ["Can you send me the money today?", "money"],
+      ["The total is $1,200.", "money"],
+      ["Wire it to our bank account, IBAN attached.", "money"],
+      ["Please send your passport and date of birth.", "personal-data"],
+      ["Share your personal information with us.", "personal-data"],
+      ["Please sign the attached contract.", "contract"],
+      ["We accept your offer.", "contract"],
+      ["What's your password?", "account-access"],
+      ["Send me the verification code you just got.", "account-access"],
+      ["Please give me admin access to the repo.", "account-access"],
+      ["Set up auto-forwarding of all mail to me.", "account-access"],
+      ["Please delete all customer data by Monday.", "deletion"],
+      ["I want to exercise my right to be forgotten.", "deletion"],
+    ];
+    for (const [t, cat] of flagged) expect(textApprovalCategories(t), t).toContain(cat);
   });
 
   it("keeps a send log", () => {

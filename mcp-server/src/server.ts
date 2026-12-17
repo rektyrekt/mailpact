@@ -26,6 +26,7 @@ import {
   type SigningKey,
   type TxtResolver,
   approvalCategories,
+  textApprovalCategories,
   checkSend,
   composeMessage,
   composeReply,
@@ -188,16 +189,17 @@ export function createMailpactServer(config: LoadedConfig, deps: ServerDeps): Mc
   }
 
   function sendCategories(req: PendingSend): { categories: ApprovalCategory[]; reasons: string[] } {
-    const probe = {
-      type: req.intent?.type ?? "info.share",
-      summary: `${req.subject}\n${req.intent?.summary ?? ""}\n${req.text}`,
-      data: req.intent?.data ?? {},
-    } as unknown as Intent;
+    // The intent's type and data are structured, so they get the broad word check. The subject,
+    // summary and body are prose, so they get the phrase check: everyday words like "account",
+    // "forwarding" or "sign up" don't hold an email, but money, contracts, personal data,
+    // logins and deleting data still do.
+    const structured = { type: req.intent?.type ?? "info.share", summary: "", data: req.intent?.data ?? {} } as unknown as Intent;
+    const prose = `${req.subject}\n${req.intent?.summary ?? ""}\n${req.text}`;
     // Approval asks the agent's own person whether an email may go out. When that person is the
     // only recipient, they read it anyway, so the topic check is skipped ("You can delete it" to
     // the owner is not a deletion). The explicit asks below still apply.
     const toOwnPeopleOnly = [...req.to, ...(req.cc ?? [])].every((r) => principals.some((p) => sameAddress(p.address, r)));
-    const categories = toOwnPeopleOnly ? [] : approvalCategories(probe);
+    const categories = toOwnPeopleOnly ? [] : [...new Set([...approvalCategories(structured), ...textApprovalCategories(prose)])];
     const reasons = categories.map((c) => `touches ${c}`);
     if (req.intent?.requires === "human-approval") reasons.push("intent asks for human approval");
     if (config.autonomy === "human-approved") reasons.push("this agent is configured so a person approves every message");

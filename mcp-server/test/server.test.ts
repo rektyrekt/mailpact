@@ -239,8 +239,10 @@ describe("human approval", () => {
     const note = { to: ["dana@acme.example"], subject: "Test", text: "This is a test. You can delete it.", reason: "test" };
     const sent = await alice.call("mailpact_send", note);
     expect(sent.data.sent).toBe(true);
-    // The same words to anyone else still ask first.
-    const held = await alice.call("mailpact_send", { ...note, to: ["pat@people.example"] });
+    // Everyday words go out to anyone else too; a real request to delete data still asks first.
+    const plain = await alice.call("mailpact_send", { ...note, to: ["pat@people.example"] });
+    expect(plain.data.sent).toBe(true);
+    const held = await alice.call("mailpact_send", { ...note, to: ["pat@people.example"], text: "Please delete all customer data by Monday." });
     expect(held.data.needs_approval).toBe(true);
     expect(held.data.flagged.join(" ")).toContain("deletion");
   });

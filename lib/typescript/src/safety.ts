@@ -54,6 +54,58 @@ export function approvalCategories(intent: Intent, extra?: (intent: Intent) => A
   return [...found];
 }
 
+/**
+ * Phrases in free text (a subject, a body, a summary) that suggest each category.
+ * Plain prose uses everyday words like "account", "sign", "terms" or "remove" all the
+ * time, so single words only count when they are specific ("invoice", "password",
+ * "passport"); vaguer words count only inside a phrase that asks for something.
+ */
+const DEL_OBJECTS = "(?:data|account|accounts|records?|files?|database|backups?|everything|history|information|info|inbox|mailbox|emails|messages|repo|repository|server|users?|customers?)";
+const CATEGORY_PHRASES: Record<ApprovalCategory, RegExp[]> = {
+  money: [
+    /\b(invoices?|payments?|refunds?|reimburse\w*|payouts?|remittance|remit|billing|iban|swift code|routing number|sort code|wire transfer|bank (?:account|details|transfer|info\w*)|credit card|debit card|card (?:number|details)|crypto\w*|bitcoin|btc|eth|usdc|wallet address|purchase|deposit|down payment)\b/i,
+    /\b(?:pay|paying|paid)\b(?!\s+(?:attention|a visit|tribute|respects|homage)\b)/i,
+    /\b(?:transfer|send|wire|move)\s+(?:me\s+|us\s+|them\s+)?(?:the\s+)?(?:money|funds|cash|payment)\b/i,
+    /[$€£¥₹]\s?\d|\b\d[\d,.]*\s?(?:usd|eur|gbp|dollars?|euros?|pounds?|bucks)\b/i,
+  ],
+  "personal-data": [
+    /\b(ssn|social security(?: number)?|passport|date of birth|birth ?date|dob|driver'?s licen[cs]e|national id|tax id|medical|diagnosis|prescription|salary|pii|credentials?|confidential|home address|phone number|mobile number)\b/i,
+    /\b(personal|private|sensitive|health|financial)\s+(?:data|details|information|info|records?)\b/i,
+  ],
+  contract: [
+    /\b(contracts?|agreements?|nda|e-?sign\w*|docusign|countersign\w*|signatures?|legally binding|purchase order|statement of work|terms and conditions|terms & conditions|terms of (?:service|use|sale))\b/i,
+    /\b(?:sign|countersign)\s+(?:the|this|these|our|your|my|it|here|off on)\b/i,
+    /\b(?:accept(?:ing)?|agree(?:ing)? to)\s+(?:the|these|this|our|your)\s+(?:offer|quote|terms|conditions|proposal|contract|deal|price)\b/i,
+  ],
+  "account-access": [
+    /\b(passwords?|passwd|passcodes?|pin (?:code|number)|2fa|mfa|otp|one[- ]time (?:code|password)|verification code|security code|auth(?:entication)? code|api[ _-]?keys?|access tokens?|auth tokens?|secret keys?|private keys?|seed phrase|recovery (?:code|key|email|phone)|ssh keys?)\b/i,
+    /\b(?:login|log-?in|sign-?in)\s+(?:details|credentials|info\w*|code|link)\b/i,
+    /\b(?:grant|give|share|revoke|remove|change|reset|update)\s+(?:\w+\s+){0,3}(?:access|permissions?|admin|role|password|credentials|login)\b/i,
+    /\badmin (?:access|rights|privileges|password|account)\b/i,
+    /\b(?:forwarding rule|auto-?forward\w*|forward (?:all|my|your) (?:e-?mails?|mail|messages))\b/i,
+    /\b(?:close|transfer|take over|hand over|unlock|recover)\s+(?:my|your|the|our|this)\s+account\b/i,
+    /\baccount (?:number|credentials|details|access|recovery)\b/i,
+  ],
+  deletion: [
+    new RegExp(`\\b(?:delete|deleting|erase|erasing|purge|purging|wipe|wiping|destroy|destroying|remove|removing)\\s+(?:\\w+\\s+){0,3}${DEL_OBJECTS}\\b`, "i"),
+    /\b(deletion request|right to be forgotten|right to erasure|permanently delete\w*|delete everything|factory reset)\b/i,
+  ],
+};
+
+/**
+ * Which human-approval categories a piece of free text touches, such as an email's subject
+ * and body. Narrower than {@link approvalCategories}: it looks for specific words and
+ * request phrases, so everyday mail ("can you access the doc?", "sign up here", "remove
+ * the 3pm slot") goes out, while money, contracts, personal data, logins and deleting data
+ * still ask a person first.
+ */
+export function textApprovalCategories(text: string): ApprovalCategory[] {
+  const flat = text.replace(/[_\s]+/g, " ");
+  const found: ApprovalCategory[] = [];
+  for (const [cat, res] of Object.entries(CATEGORY_PHRASES) as [ApprovalCategory, RegExp[]][]) if (res.some((re) => re.test(flat))) found.push(cat);
+  return found;
+}
+
 /** Types that can run without a person when nothing on the approval list is involved. */
 export const DEFAULT_LOW_STAKES_TYPES = [
   "info.share",
