@@ -42,6 +42,26 @@ export interface Limits {
    * codes counts too but is never blocked.
    */
   outsideSendsPerDay: number;
+  /**
+   * Messages the whole service may hand to the outside relay in any 30 days in
+   * a row (0 = no cap). This is the money cap: keep it under what your sending
+   * provider includes for free each month (Cloudflare Workers Paid: 3,000).
+   * Unlike outsideSendsPerDay, it also blocks service mail (confirmation codes),
+   * so new sign-ups wait until there is room again.
+   */
+  outsideSendsPer30Days: number;
+  /** Service mail (confirmation codes, claim links, invites) per UTC day, all together (0 = no cap). Stops sign-ups being used to mail-bomb strangers. */
+  systemMailsPerDay: number;
+  /** New person accounts naming the same owner email per UTC day. */
+  signupsPerOwnerPerDay: number;
+  /** Messages the whole service may receive per UTC day, all inboxes together (0 = no cap). */
+  receivesPerDay: number;
+  /** Total bytes of stored mail, all inboxes together (0 = no cap). New mail waits ("try later") once it is reached. */
+  maxStoredBytes: number;
+  /** Bytes of stored mail per inbox (0 = no cap). The inbox is "full" until old mail is deleted or expires. */
+  maxStoredBytesPerInbox: number;
+  /** Days mail is kept before it is deleted automatically (0 = keep forever). */
+  retentionDays: number;
 }
 
 export const DEFAULT_LIMITS: Limits = {
@@ -61,6 +81,13 @@ export const DEFAULT_LIMITS: Limits = {
   agentClaimHours: 72,
   agentSignupPowBits: 20,
   outsideSendsPerDay: 0,
+  outsideSendsPer30Days: 0,
+  systemMailsPerDay: 0,
+  signupsPerOwnerPerDay: 3,
+  receivesPerDay: 0,
+  maxStoredBytes: 0,
+  maxStoredBytesPerInbox: 0,
+  retentionDays: 0,
 };
 
 /** Where mail for addresses this service does not host goes. */

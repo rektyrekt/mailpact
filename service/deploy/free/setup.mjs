@@ -5,7 +5,8 @@
  * service" GitHub Actions workflow, which passes the two keys as secrets.
  *
  *   node deploy/free/setup.mjs deploy          set up everything and deploy
- *   node deploy/free/setup.mjs invite [n] [note]  make n single-use invite codes
+ *   node deploy/free/setup.mjs invite [n] [note]  email n single-use invite codes to OPERATOR_EMAIL
+ *   node deploy/free/setup.mjs revoke-invites     make every unused invite code stop working
  *   node deploy/free/setup.mjs status          show what is set up
  *
  * Environment: CLOUDFLARE_API_TOKEN, RESEND_API_KEY (deploy only).
@@ -355,15 +356,30 @@ async function deploy() {
   );
 }
 
+/**
+ * Invite codes are emailed to the operator (the OPERATOR_EMAIL secret), never
+ * printed: this repository is public, so anything in a workflow's log or
+ * summary can be read by anyone.
+ */
 async function invite(n = "1", note = "") {
+  const to = process.env.OPERATOR_EMAIL;
+  if (!to) fail(`Invite codes are emailed, never shown here (this log is public). Add your email address as the OPERATOR_EMAIL secret at ${SECRETS_URL}, then run this again.`);
   const res = await fetch(`${API_URL}/v0/admin/invites`, {
     method: "POST",
     headers: { authorization: `Bearer ${ADMIN_SECRET}`, "content-type": "application/json" },
-    body: JSON.stringify({ count: Number(n) || 1, ...(note ? { note } : {}) }),
+    body: JSON.stringify({ count: Number(n) || 1, email_to: to, ...(note ? { note } : {}) }),
   });
   const j = await res.json();
   if (!res.ok) fail(`Could not make invites: ${j.error?.message ?? res.status}`);
-  notice("Invite codes (each works once)", j.invites.join("\n"));
+  notice("Invite codes sent", `${j.count} invite code(s) were emailed to the operator address. They are not shown here because this log is public.`);
+}
+
+/** Every unused invite code stops working (for codes that may have leaked). */
+async function revokeInvites() {
+  const res = await fetch(`${API_URL}/v0/admin/invites/revoke`, { method: "POST", headers: { authorization: `Bearer ${ADMIN_SECRET}` } });
+  const j = await res.json();
+  if (!res.ok) fail(`Could not revoke invites: ${j.error?.message ?? res.status}`);
+  notice("Invites revoked", `${j.revoked} unused invite code(s) stopped working.`);
 }
 
 async function status() {
@@ -392,8 +408,8 @@ async function status() {
 }
 
 const [cmd, ...rest] = process.argv.slice(2);
-const run = { deploy, invite, status }[cmd ?? ""];
-if (!run) fail("Usage: setup.mjs deploy | invite [n] [note] | status");
+const run = { deploy, invite, status, "revoke-invites": revokeInvites }[cmd ?? ""];
+if (!run) fail("Usage: setup.mjs deploy | invite [n] [note] | revoke-invites | status");
 await run(...rest)
   .catch((e) => fail(e.message))
   .finally(flushReport);

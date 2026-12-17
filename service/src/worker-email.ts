@@ -32,13 +32,21 @@ export interface IncomingEmail {
   setReject(reason: string): void;
 }
 
-export async function handleEmail(message: IncomingEmail, secret: string, call: (req: Request) => Promise<Response>, maxBytes: number): Promise<void> {
+export async function handleEmail(
+  message: IncomingEmail,
+  secret: string,
+  call: (req: Request) => Promise<Response>,
+  maxBytes: number,
+  allow?: (senderIp: string) => Promise<boolean>,
+): Promise<void> {
   if (message.rawSize > maxBytes) {
     message.setReject(`Message too large (limit ${maxBytes} bytes)`);
     return;
   }
   const raw = new Uint8Array(await new Response(message.raw).arrayBuffer());
   const { ip, helo } = connectionInfo(raw);
+  // Throwing makes Cloudflare answer "try again later", so a real sender's mail is delayed, not lost.
+  if (allow && !(await allow(ip))) throw new Error("Too much mail from your server right now; try again later");
   const res = await call(
     new Request("https://service.internal/v0/inbound/raw", {
       method: "POST",

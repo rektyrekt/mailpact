@@ -231,8 +231,12 @@ describe("limits and abuse basics", () => {
     h = await harness({ reportsBeforePause: 2 });
     const key = await account(h, "owner@people.test");
     const a = await inbox(h, key, "spammy");
-    for (const reporter of ["x@people.test", "x@people.test", "y@people.test"])
-      expect((await h.api("POST", "/v0/abuse", { body: { address: a.address, reason: "unwanted mail", reporter } })).status).toBe(202);
+    // One network making up several reporter emails counts once (so nobody can pause an inbox alone).
+    for (const reporter of ["x@people.test", "y@people.test", "z@people.test"])
+      expect((await h.api("POST", "/v0/abuse", { body: { address: a.address, reason: "unwanted mail", reporter }, ip: "192.0.2.50" })).status).toBe(202);
+    expect((await h.api("GET", "/v0/me", { key: a.token })).json.status).toBe("active");
+    // A second network does.
+    expect((await h.api("POST", "/v0/abuse", { body: { address: a.address, reason: "unwanted mail", reporter: "w@people.test" }, ip: "192.0.2.51" })).status).toBe(202);
     const me = await h.api("GET", "/v0/me", { key: a.token });
     expect(me.json.status).toBe("paused");
     const m = await agentMessage({ from: a.address, to: ["a@x.test"], owner: "owner@people.test" });

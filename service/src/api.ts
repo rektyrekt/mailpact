@@ -100,12 +100,12 @@ export function createHandler(svc: MailService): ApiHandler {
   on("GET", "/v0/policy/:domain/mailpact-keys\\.json", (c) => {
     const k = svc.keys(decodeURIComponent(c.params[0]!).toLowerCase());
     if (!k) throw new ApiError(404, "not_found", "This service does not host that domain");
-    return new Raw(200, "application/json", JSON.stringify(k, null, 2), { "cache-control": "max-age=3600", "access-control-allow-origin": "*" });
+    return new Raw(200, "application/json", JSON.stringify(k, null, 2), { "cache-control": "max-age=3600", "access-control-allow-origin": "*", "cross-origin-resource-policy": "cross-origin" });
   });
   function policyDoc(domain: string) {
     const p = svc.policy(domain.toLowerCase());
     if (!p) throw new ApiError(404, "not_found", "This service does not host that domain");
-    return new Raw(200, "application/json", JSON.stringify(p, null, 2), { "cache-control": "max-age=3600", "access-control-allow-origin": "*" });
+    return new Raw(200, "application/json", JSON.stringify(p, null, 2), { "cache-control": "max-age=3600", "access-control-allow-origin": "*", "cross-origin-resource-policy": "cross-origin" });
   }
   on("POST", "/v0/accounts", async (c) => {
     const { account, apiKey } = await svc.signup(await c.body(), c.ip);
@@ -261,7 +261,12 @@ export function createHandler(svc: MailService): ApiHandler {
   on("GET", "/v0/messages/:id/raw", (c) => {
     const raw = svc.store.messageRaw(c.inbox().id, decodeURIComponent(c.params[0]!));
     if (!raw) throw new ApiError(404, "not_found", "No such message");
-    return new Raw(200, "message/rfc822", Buffer.from(raw));
+    // Downloaded as a file, never shown as a web page (a message could hold HTML or scripts).
+    return new Raw(200, "message/rfc822", Buffer.from(raw), { "content-disposition": "attachment" });
+  });
+  on("DELETE", "/v0/messages/:id", (c) => {
+    if (!svc.store.deleteMessage(c.inbox().id, decodeURIComponent(c.params[0]!))) throw new ApiError(404, "not_found", "No such message");
+    return new Raw(204, "text/plain", "");
   });
   on("POST", "/v0/messages/:id/seen", (c) => {
     if (!svc.store.markSeen(c.inbox().id, decodeURIComponent(c.params[0]!))) throw new ApiError(404, "not_found", "No such message");
@@ -281,7 +286,17 @@ export function createHandler(svc: MailService): ApiHandler {
     const b = await c.body();
     const count = Math.max(1, Math.min(20, typeof b.count === "number" ? Math.floor(b.count) : 1));
     c.status = 201;
-    return { invites: Array.from({ length: count }, () => svc.createInvite(b.note)), note: "Each code works once. They are shown only now." };
+    // With email_to, the codes go only by email (so they never show up in a public log).
+    if (b.email_to !== undefined) {
+      await svc.mailInvites(b.email_to, count, b.note);
+      return { count, note: "The codes were emailed. Each works once." };
+    }
+    const invites = Array.from({ length: count }, () => svc.createInvite(b.note));
+    return { invites, note: "Each code works once. They are shown only now." };
+  });
+  on("POST", "/v0/admin/invites/revoke", (c) => {
+    admin(c);
+    return { revoked: svc.store.revokeUnusedInvites(svc.now()), note: "Every unused invite code stopped working." };
   });
   on("GET", "/v0/admin/invites", (c) => {
     admin(c);
@@ -335,6 +350,7 @@ export function createHandler(svc: MailService): ApiHandler {
         const any = routes.some((r) => r.pattern.test(url.pathname));
         throw new ApiError(any ? 405 : 404, any ? "method_not_allowed" : "not_found", any ? "Method not allowed" : "Not found");
       }
+      svc.maintain();
       const params = route.pattern.exec(url.pathname)!.slice(1);
       const bearer = /^Bearer\s+(\S+)$/i.exec(req.headers.get("authorization") ?? "")?.[1] ?? "";
       const ctx: Ctx = {
@@ -359,23 +375,39 @@ export function createHandler(svc: MailService): ApiHandler {
       const out = await route.handler(ctx);
       if (out instanceof Raw) {
         const body = out.status === 204 ? null : typeof out.body === "string" ? out.body : new Uint8Array(out.body);
-        return new Response(body, { status: out.status, headers: { "content-type": out.contentType, ...out.headers } });
+        return new Response(body, { status: out.status, headers: { ...SECURITY_HEADERS, "content-type": out.contentType, ...out.headers } });
       }
-      return new Response(JSON.stringify(out), { status: ctx.status, headers: { "content-type": "application/json", "cache-control": "no-store" } });
+      return new Response(JSON.stringify(out), { status: ctx.status, headers: { ...SECURITY_HEADERS, "content-type": "application/json", "cache-control": "no-store" } });
     } catch (e) {
       const err = e instanceof ApiError ? e : new ApiError(500, "internal", "Something went wrong on our side");
       if (!(e instanceof ApiError)) console.error(e);
       if (url.pathname.startsWith("/claim/")) {
         const p = page("Sorry", `<p>${esc(err.message)}</p>`);
-        return new Response(p.body as string, { status: err.status, headers: p.headers });
+        return new Response(p.body as string, { status: err.status, headers: { ...SECURITY_HEADERS, ...p.headers } });
       }
       return new Response(JSON.stringify({ error: { code: err.code, message: err.message, ...err.extra } }), {
         status: err.status,
-        headers: { "content-type": "application/json", "cache-control": "no-store" },
+        headers: { ...SECURITY_HEADERS, "content-type": "application/json", "cache-control": "no-store" },
       });
     }
   };
 }
+
+/**
+ * Sent with every answer. The API serves JSON, so browsers are told to run
+ * nothing, frame nothing and never guess content types; HTTPS is pinned for a
+ * year. The claim pages override the content-security-policy with their own.
+ */
+export const SECURITY_HEADERS: Record<string, string> = {
+  "content-security-policy": "default-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'",
+  "x-content-type-options": "nosniff",
+  "x-frame-options": "DENY",
+  "referrer-policy": "no-referrer",
+  "strict-transport-security": "max-age=31536000",
+  "cross-origin-opener-policy": "same-origin",
+  "cross-origin-resource-policy": "same-origin",
+  "permissions-policy": "camera=(), microphone=(), geolocation=(), payment=()",
+};
 
 function esc(s: string): string {
   return s.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
