@@ -6,6 +6,7 @@
  *
  *   node deploy/free/setup.mjs deploy          set up everything and deploy
  *   node deploy/free/setup.mjs invite [n] [note]  email n single-use invite codes to OPERATOR_EMAIL
+ *   node deploy/free/setup.mjs usage            email the usage report to OPERATOR_EMAIL
  *   node deploy/free/setup.mjs revoke-invites     make every unused invite code stop working
  *   node deploy/free/setup.mjs status          show what is set up
  *
@@ -430,6 +431,14 @@ async function revokeInvites() {
   notice("Invites revoked", `${j.revoked} unused invite code(s) stopped working.`);
 }
 
+/** Email the operator the usage report now (numbers stay out of this public log). */
+async function usage() {
+  const res = await fetch(`${API_URL}/v0/admin/usage/email`, { method: "POST", headers: { authorization: `Bearer ${ADMIN_SECRET}` } });
+  const j = await res.json();
+  if (!res.ok) fail(`Could not send the usage report: ${j.error?.message ?? res.status}`);
+  notice("Usage report", j.sent ? "The usage report was emailed to the operator address. It isn't shown here because this log is public." : "The report could not be sent (today's operator mail cap may be used up). Try again tomorrow.");
+}
+
 async function status() {
   const acct = await account();
   const found = await cf("GET", `/zones?name=${DOMAIN}`);
@@ -456,8 +465,8 @@ async function status() {
 }
 
 const [cmd, ...rest] = process.argv.slice(2);
-const run = { deploy, invite, status, "revoke-invites": revokeInvites }[cmd ?? ""];
-if (!run) fail("Usage: setup.mjs deploy | invite [n] [note] | revoke-invites | status");
+const run = { deploy, invite, status, usage, "revoke-invites": revokeInvites }[cmd ?? ""];
+if (!run) fail("Usage: setup.mjs deploy | invite [n] [note] | revoke-invites | usage | status");
 await run(...rest)
   .catch((e) => fail(e.message))
   .finally(flushReport);

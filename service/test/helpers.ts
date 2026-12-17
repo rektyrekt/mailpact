@@ -27,8 +27,13 @@ export class CaptureTransport implements OutboundTransport {
 export class FakeDns {
   txt = new Map<string, string[]>();
   mx = new Map<string, string[]>();
+  a = new Map<string, string[]>();
   resolver: DnsResolver = async (name, rr) => {
     const n = name.toLowerCase();
+    if ((rr === "A" || rr === "AAAA") && this.a.has(n)) {
+      const ips = this.a.get(n)!.filter((ip) => (rr === "A") === !ip.includes(":"));
+      if (ips.length) return ips;
+    }
     if (rr === "TXT" && this.txt.has(n)) return this.txt.get(n)!.map((v) => [v]);
     if (rr === "MX" && this.mx.has(n)) return this.mx.get(n)!.map((exchange) => ({ exchange, priority: 10 })) as never;
     throw Object.assign(new Error(`ENOTFOUND ${name}`), { code: "ENOTFOUND" });
@@ -68,6 +73,7 @@ export async function harness(limits: Partial<Limits> = {}, overrides: Partial<S
     now: () => now.t,
     trustProxy: true,
     allowCustomDomains: true,
+    dailyUsageEmail: false,
     signups: "open",
     ...overrides,
   };

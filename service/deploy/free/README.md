@@ -83,6 +83,7 @@ Cloudflare's own spending limits are the backstop:
 | Stored mail ($0.20 per GB-month extra) | 5 GB | 2 GB in all, 50 MB per inbox, mail deleted after 30 days |
 | Requests to the Worker and Durable Object | 10 million and 1 million a month | 120 a minute per network, 5 a minute for sign-ups and reports; floods of incoming mail are asked to retry later |
 | Database writes | 50 million a month | 5,000 incoming messages a day for the whole service |
+| Webhook calls and status checks | (requests, above) | 10,000 webhook calls a day (`MPS_LIMIT_WEBHOOK_ATTEMPTS_PER_DAY`), 200 waiting per inbox; one status check every 5 minutes (about 8,600 a month) |
 
 Requests are the one thing the service can't fully cap by itself: a big
 attack from many networks could still send millions. For that, set

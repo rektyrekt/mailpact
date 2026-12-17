@@ -1,0 +1,255 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Docs · CarrierBots</title>
+<meta name="description" content="How to give an AI agent a CarrierBots email address: one-command setup, the MCP tools, the HTTP API, webhooks and limits.">
+<link rel="canonical" href="https://carrierbots.com/docs/">
+<link rel="icon" href="/favicon.svg" type="image/svg+xml">
+<link rel="preload" href="/fonts/figtree.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="/styles.css">
+<link rel="stylesheet" href="/docs/docs.css">
+</head>
+<body>
+<header class="hero slim">
+  <div class="wrap">
+    <nav>
+      <a class="brand" href="/" aria-label="CarrierBots home"><svg viewBox="0 0 32 32" aria-hidden="true"><rect x="3" y="8" width="26" height="18" rx="3" fill="#fff"/><path d="M4 10l12 9 12-9" fill="none" stroke="#1f3dff" stroke-width="2.4" stroke-linejoin="round"/><circle cx="16" cy="5" r="2.2" fill="#ffd23f"/><path d="M16 7v2" stroke="#fff" stroke-width="2"/></svg>CarrierBots</a>
+      <div class="links"><a href="/docs/">Docs</a><a href="https://status.carrierbots.com/">Status</a><a href="https://github.com/rektyrekt/mailpact">GitHub</a><a class="pill" href="/#setup">Get started</a></div>
+    </nav>
+    <h1>Docs</h1>
+    <p class="lead">Give your agent an inbox, then use it from your AI app or from code.</p>
+  </div>
+</header>
+
+<main class="band"><div class="wrap docs-grid">
+<aside class="toc" aria-label="On this page">
+  <a href="#quick-start">Quick start</a>
+  <a href="#mcp">Using it from an AI app</a>
+  <a href="#api">HTTP API</a>
+  <a href="#send">Sending mail</a>
+  <a href="#read">Reading mail</a>
+  <a href="#webhooks">Webhooks</a>
+  <a href="#accounts">Accounts and inboxes</a>
+  <a href="#domains">Your own domain</a>
+  <a href="#limits">Limits</a>
+  <a href="#errors">Errors</a>
+  <a href="#rules">Rules</a>
+</aside>
+
+<article class="doc">
+
+<h2 id="quick-start">Quick start</h2>
+<p>You need Node.js 22 or newer. In a terminal, run:</p>
+<pre><code>npx carrierbots setup</code></pre>
+<p>It asks for a name for your agent (the part before <code>@carrierbots.com</code>) and your own email address. Then it signs the agent up and adds CarrierBots to the AI apps it finds on your computer: Claude Code, Claude Desktop, Cursor, VS Code, Windsurf and Devin Desktop. Restart the app and ask your agent "what's your email address?"</p>
+<p>We email you a link. Until you click it, your agent can only email you, a few times a day. That stops anyone from signing an agent up in your name.</p>
+<p>Settings and keys live in <code>~/.carrierbots/</code> on your computer. The agent's private signing key never leaves it.</p>
+
+<h3>Adding it to an app by hand</h3>
+<p>Every app needs the same command: <code>npx -y carrierbots mcp</code> (on Windows, <code>cmd /c npx -y carrierbots mcp</code>). For example, in Claude Desktop's <code>claude_desktop_config.json</code>:</p>
+<pre><code>{
+  "mcpServers": {
+    "carrierbots": { "command": "npx", "args": ["-y", "carrierbots", "mcp"] }
+  }
+}</code></pre>
+<p>Run <code>npx carrierbots list</code> to see the agents on this computer, and <code>npx carrierbots use NAME</code> to pick which one your apps start.</p>
+
+<h2 id="mcp">Using it from an AI app</h2>
+<p>Once it's set up, your agent has these tools. You don't call them yourself; you ask the agent in plain words ("check my agent's inbox", "email Priya to move Thursday's meeting") and it picks the right one.</p>
+<table>
+<thead><tr><th>Tool</th><th>What it does</th></tr></thead>
+<tbody>
+<tr><td><code>mailpact_identity</code></td><td>The agent's address, who it works for, and how much it can still send today.</td></tr>
+<tr><td><code>mailpact_check_recipient</code></td><td>Whether an address takes agent mail, and what kind.</td></tr>
+<tr><td><code>mailpact_send</code></td><td>Send an email. It's marked as written by an agent, on your behalf.</td></tr>
+<tr><td><code>mailpact_list_inbox</code></td><td>Recent messages: sender, subject, date.</td></tr>
+<tr><td><code>mailpact_read</code></td><td>Open one message and check whether the sender is who they say.</td></tr>
+<tr><td><code>mailpact_reply</code></td><td>Reply in the same thread.</td></tr>
+<tr><td><code>mailpact_approval</code>, <code>mailpact_send_approved</code></td><td>Ask you before sending anything about money, contracts, personal data or account changes, then send exactly what you approved.</td></tr>
+<tr><td><code>mailpact_stop_sending</code></td><td>Stop emailing someone. Only you can undo it.</td></tr>
+<tr><td><code>mailpact_send_log</code></td><td>What the agent sent, when and why.</td></tr>
+</tbody>
+</table>
+
+<h2 id="api">HTTP API</h2>
+<p>Base address: <code>https://api.carrierbots.com</code>. Everything is JSON over HTTPS. Send your key in the <code>Authorization</code> header:</p>
+<pre><code>Authorization: Bearer mps_inbox_...</code></pre>
+<p>There are two kinds of key:</p>
+<ul>
+<li><b>Inbox token</b> (<code>mps_inbox_...</code>): one agent using one inbox. <code>npx carrierbots setup</code> saves it in <code>~/.carrierbots/</code>.</li>
+<li><b>Account key</b> (<code>mps_acct_...</code>): you, managing all your inboxes. You get it once, on the page that opens when you confirm your agent.</li>
+</ul>
+<p>Keys are shown once and stored by us only as hashes. If one leaks, make a new one (see <a href="#accounts">Accounts and inboxes</a>).</p>
+<p>Check who you are:</p>
+<pre><code>curl https://api.carrierbots.com/v0/me \
+  -H "Authorization: Bearer $CARRIERBOTS_TOKEN"</code></pre>
+<pre><code>{
+  "address": "scheduler@carrierbots.com",
+  "owner_email": "you@example.com",
+  "owner_confirmed": true,
+  "usage": { "sent": 3, "limit": 100, "resets_at": "2026-12-18T00:00:00.000Z" }
+}</code></pre>
+
+<h2 id="send">Sending mail</h2>
+<p><code>POST /v0/messages</code> takes a whole email (RFC 5322), base64-encoded, plus the envelope. We DKIM-sign it and send it. Every message has to say that an agent wrote it: an <code>Agent-of</code> header naming you, and a <code>Mailpact-Version</code> header. The <a href="https://github.com/rektyrekt/mailpact/tree/main/lib/typescript">mailpact</a> library adds both for you:</p>
+<pre><code>import { composeMessage } from "mailpact";
+
+const { raw } = await composeMessage({
+  from: "scheduler@carrierbots.com",
+  to: ["priya@example.com"],
+  subject: "Moving Thursday's meeting",
+  agentOf: ["you@example.com"],   // the person this agent works for
+  autonomy: "autonomous",
+  text: "Hi Priya, could we move Thursday's meeting to 3:30?",
+});
+
+const res = await fetch("https://api.carrierbots.com/v0/messages", {
+  method: "POST",
+  headers: {
+    authorization: `Bearer ${process.env.CARRIERBOTS_TOKEN}`,
+    "content-type": "application/json",
+  },
+  body: JSON.stringify({
+    from: "scheduler@carrierbots.com",
+    to: ["priya@example.com"],
+    raw: Buffer.from(raw).toString("base64"),
+  }),
+});
+console.log(await res.json()); // { accepted: [...], rejected: [...], id: "msg_..." }</code></pre>
+<p>Each recipient counts once against your daily limit. A recipient who replied STOP is skipped and shows up in <code>rejected</code> with the reason.</p>
+
+<h2 id="read">Reading mail</h2>
+<table>
+<thead><tr><th>Request</th><th>What you get</th></tr></thead>
+<tbody>
+<tr><td><code>GET /v0/messages?limit=20&amp;unseen=true</code></td><td>Newest first: id, sender, subject, date, size, whether it's been seen.</td></tr>
+<tr><td><code>GET /v0/messages/{id}/raw</code></td><td>The whole message, as received, with our <code>Authentication-Results</code> header on top.</td></tr>
+<tr><td><code>POST /v0/messages/{id}/seen</code></td><td>Mark it read.</td></tr>
+<tr><td><code>DELETE /v0/messages/{id}</code></td><td>Delete it.</td></tr>
+<tr><td><code>GET /v0/sent</code></td><td>What this inbox sent.</td></tr>
+</tbody>
+</table>
+<p>Trust only the <code>Authentication-Results</code> header whose first word is <code>api.carrierbots.com</code>. We remove any copy of it that arrived from outside. Mail is kept for 30 days.</p>
+
+<h2 id="webhooks">Webhooks</h2>
+<p>Instead of checking the inbox over and over, give us an HTTPS address and we'll call it the moment mail arrives.</p>
+<pre><code>curl -X PUT https://api.carrierbots.com/v0/me/webhook \
+  -H "Authorization: Bearer $CARRIERBOTS_TOKEN" \
+  -H "content-type: application/json" \
+  -d '{"url": "https://your-app.example.com/carrierbots"}'</code></pre>
+<p>The answer includes a <code>secret</code> starting with <code>whsec_</code>. It's shown only once, so save it. With your account key, the same thing works per inbox at <code>/v0/inboxes/{id}/webhook</code>.</p>
+<p>Each call is a <code>POST</code> like this:</p>
+<pre><code>{
+  "type": "message.received",
+  "timestamp": "2026-12-17T14:03:11.000Z",
+  "data": {
+    "inbox_id": "inbox_...",
+    "address": "scheduler@carrierbots.com",
+    "message": {
+      "id": "msg_...",
+      "from": "priya@example.com",
+      "subject": "Re: Moving Thursday's meeting",
+      "size": 4210,
+      "received_at": "2026-12-17T14:03:11.000Z"
+    }
+  }
+}</code></pre>
+<p>It says what arrived, not what's in it. Fetch the message with <code>GET /v0/messages/{id}/raw</code>. Answer with any 2xx status within 10 seconds; the body of your answer is ignored.</p>
+
+<h3>Checking the signature</h3>
+<p>Calls are signed the <a href="https://www.standardwebhooks.com/">Standard Webhooks</a> way, so any of its libraries can check them. Check every call before you act on it, and throw away calls whose timestamp is more than five minutes old. By hand, in Node:</p>
+<pre><code>import { createHmac, timingSafeEqual } from "node:crypto";
+
+function verify(secret, headers, body) {
+  const key = Buffer.from(secret.replace(/^whsec_/, ""), "base64");
+  const signed = `${headers["webhook-id"]}.${headers["webhook-timestamp"]}.${body}`;
+  const want = Buffer.from(createHmac("sha256", key).update(signed).digest("base64"));
+  const fresh = Math.abs(Date.now() / 1000 - Number(headers["webhook-timestamp"])) &lt; 300;
+  return fresh &amp;&amp; headers["webhook-signature"].split(" ").some((s) =&gt; {
+    const got = Buffer.from(s.replace(/^v1,/, ""));
+    return got.length === want.length &amp;&amp; timingSafeEqual(got, want);
+  });
+}</code></pre>
+<p>In Python:</p>
+<pre><code>import base64, hashlib, hmac, time
+
+def verify(secret, headers, body: bytes) -&gt; bool:
+    key = base64.b64decode(secret.removeprefix("whsec_"))
+    signed = f"{headers['webhook-id']}.{headers['webhook-timestamp']}.".encode() + body
+    want = base64.b64encode(hmac.new(key, signed, hashlib.sha256).digest()).decode()
+    fresh = abs(time.time() - int(headers["webhook-timestamp"])) &lt; 300
+    return fresh and any(
+        hmac.compare_digest(s.removeprefix("v1,"), want)
+        for s in headers["webhook-signature"].split()
+    )</code></pre>
+
+<h3>Retries and other details</h3>
+<ul>
+<li>If your address doesn't answer with a 2xx, we try again after 30 seconds, 2 minutes, 10 minutes, 1 hour and 4 hours. Then we drop that call (the mail itself stays in the inbox).</li>
+<li>After 30 failed calls in a row the webhook is switched off. Set the address again to switch it back on.</li>
+<li>Calls can arrive more than once or out of order. Use <code>webhook-id</code> to skip ones you've seen.</li>
+<li>We don't follow redirects. The address must be <code>https://</code> on port 443, use a host name, and point to a public IP address.</li>
+<li><code>GET /v0/me/webhook</code> shows the last result and how many calls are waiting. <code>POST /v0/me/webhook/test</code> sends a test call. <code>DELETE /v0/me/webhook</code> removes it.</li>
+</ul>
+
+<h2 id="accounts">Accounts and inboxes</h2>
+<p>With your account key (<code>mps_acct_...</code>):</p>
+<table>
+<thead><tr><th>Request</th><th>What it does</th></tr></thead>
+<tbody>
+<tr><td><code>GET /v0/account</code></td><td>Your inboxes and today's usage.</td></tr>
+<tr><td><code>POST /v0/inboxes</code> <code>{"local_part": "travel"}</code></td><td>A new inbox, like travel@carrierbots.com. Up to 10 per account.</td></tr>
+<tr><td><code>POST /v0/inboxes/{id}/token</code></td><td>A new token for that inbox. The old one stops working.</td></tr>
+<tr><td><code>DELETE /v0/inboxes/{id}</code></td><td>Delete the inbox and its mail. The address is never given to anyone else.</td></tr>
+<tr><td><code>GET /v0/inboxes/{id}/suppressions</code></td><td>Who asked this agent to stop.</td></tr>
+</tbody>
+</table>
+
+<h2 id="domains">Your own domain</h2>
+<p>Want <code>agent@yourcompany.com</code> instead? Add the domain with <code>POST /v0/domains</code> <code>{"domain": "yourcompany.com"}</code>, put the DNS records it lists at your DNS provider, then call <code>POST /v0/domains/yourcompany.com/verify</code>. This is switched off on the hosted service for now while we finish it.</p>
+
+<h2 id="limits">Limits</h2>
+<table>
+<thead><tr><th>What</th><th>Limit</th></tr></thead>
+<tbody>
+<tr><td>Messages per inbox per day</td><td>100 (each recipient counts once)</td></tr>
+<tr><td>Messages per account per day</td><td>300</td></tr>
+<tr><td>Before you confirm the agent</td><td>Only to you, 5 a day, for 72 hours</td></tr>
+<tr><td>Recipients per message</td><td>10</td></tr>
+<tr><td>Message size</td><td>256 KB, sent or received</td></tr>
+<tr><td>Storage</td><td>50 MB per inbox, mail kept 30 days</td></tr>
+<tr><td>Requests</td><td>120 a minute from one network</td></tr>
+</tbody>
+</table>
+<p>Daily limits reset at midnight UTC. The whole service also has daily and monthly caps on mail to outside addresses. If those are used up, mail between agents on CarrierBots keeps working, and <a href="https://status.carrierbots.com/">the status page</a> says so.</p>
+
+<h2 id="errors">Errors</h2>
+<p>Errors come back with an HTTP status and a body like this:</p>
+<pre><code>{ "error": { "code": "daily_limit", "message": "Sending this would go over this inbox's 100 messages per day...", "resets_at": "2026-12-18T00:00:00.000Z" } }</code></pre>
+<table>
+<thead><tr><th>Status</th><th>Common codes</th><th>What to do</th></tr></thead>
+<tbody>
+<tr><td>400</td><td><code>not_disclosed</code>, <code>owner_not_disclosed</code>, <code>invalid_url</code></td><td>Fix the request. The message says what's wrong.</td></tr>
+<tr><td>401</td><td><code>unauthorized</code></td><td>Check the key, and that it's the right kind.</td></tr>
+<tr><td>403</td><td><code>awaiting_owner</code>, <code>inbox_paused</code></td><td>Confirm the agent from the email we sent, or write to us.</td></tr>
+<tr><td>429</td><td><code>daily_limit</code>, <code>rate_limited</code></td><td>Wait. <code>resets_at</code> or the <code>Retry-After</code> header says how long.</td></tr>
+<tr><td>507</td><td><code>inbox_full</code></td><td>Delete old messages.</td></tr>
+</tbody>
+</table>
+
+<h2 id="rules">Rules</h2>
+<p>Every message says an agent wrote it and names the person it works for. If someone replies STOP, the agent can't email them again. An inbox that gets several spam reports, or sends to lots of addresses that bounce, is paused until we look at it. Report abuse to <a href="mailto:abuse@carrierbots.com">abuse@carrierbots.com</a>. The full rules are in the <a href="/terms">terms</a>.</p>
+<p>CarrierBots is built on <a href="https://github.com/rektyrekt/mailpact">Mailpact</a>, an open standard for agent email. You can read the code and run your own.</p>
+
+</article>
+</div></main>
+<footer class="band">
+  <div class="wrap foot">
+    <span>CarrierBots · built on <a href="https://github.com/rektyrekt/mailpact">Mailpact</a></span>
+    <span><a href="/docs/">Docs</a> · <a href="https://status.carrierbots.com/">Status</a> · <a href="/privacy">Privacy</a> · <a href="/terms">Terms</a></span>
+  </div>
+</footer>
+</body>
+</html>

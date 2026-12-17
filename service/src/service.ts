@@ -19,6 +19,7 @@ import { type Account, type Domain, type Inbox, Store } from "./db.js";
 import { type DnsRecordToAdd, type RecordCheck, checkRecords, dkimKeyFromPem, generateDkimKey, keysUrl, recordsFor, serviceResolver } from "./dns.js";
 import type { OutboundTransport } from "./transport.js";
 import { createHash, createHmac, randomBytes } from "node:crypto";
+import { DISABLE_AFTER_FAILURES, MAX_ATTEMPTS, TIMEOUT_MS, checkWebhookHost, checkWebhookUrl, newWebhookSecret, retryDelay, signWebhook } from "./webhooks.js";
 import { ApiError, ipBucket, isEmail, newCode, newId, newSecret, nextReset, sameSecret, sha256, utcDay, utcDayMinus, validDomain, validLocalPart } from "./util.js";
 
 /** A public JSON Web Key (RFC 7517), only the fields we use. */
@@ -508,6 +509,7 @@ export class MailService {
     this.store.setInboxStatus(i.id, "deleted", "deleted by owner");
     this.store.deleteSigningKeys(i.id);
     this.store.deleteMessagesOf(i.id);
+    this.store.deleteWebhook(i.id);
   }
 
   rotateToken(account: Account, id: string): string {
@@ -652,6 +654,8 @@ export class MailService {
       try {
         const res = await this.transport.deliver(signed, inbox.address, remote);
         if (res.accepted.length) this.store.addUsage("send-outside", day, res.accepted.length);
+        // For the status page. On the free plan a refusal can just mean "not a verified address", so only count real errors there.
+        if (res.accepted.length) this.store.addUsage("outside-ok", hourKey(this.now()), res.accepted.length);
         accepted.push(...res.accepted.map((a) => a.toLowerCase()));
         for (const r of res.rejected) {
           rejected.push(r.toLowerCase());
@@ -663,6 +667,7 @@ export class MailService {
                 : "refused by the receiving server";
         }
       } catch (e) {
+        this.store.addUsage("outside-fail", hourKey(this.now()), 1);
         for (const r of remote) {
           rejected.push(r);
           reasons[r] = `delivery failed: ${(e as Error).message}`;
@@ -718,6 +723,14 @@ export class MailService {
 
   /** Mail the service itself sends (confirmation codes). Not agent mail, so no Mailpact headers. */
   private async sendSystemMail(to: string, subject: string, text: string): Promise<boolean> {
+    this.checkSystemMailBudget();
+    const ok = await this.deliverServiceMail(to, subject, text);
+    this.store.addUsage("system-mail", utcDay(this.now()), 1);
+    return ok;
+  }
+
+  /** Build, DKIM-sign and send one message from noreply@ (no limit checks here). */
+  private async deliverServiceMail(to: string, subject: string, text: string): Promise<boolean> {
     const from = `noreply@${this.cfg.serviceDomain}`;
     const raw = Buffer.from(
       [
@@ -736,10 +749,9 @@ export class MailService {
       "utf8",
     );
     const signed = await this.dkimSignFor(this.cfg.serviceDomain, raw, ["From", "To", "Subject", "Date", "Message-ID"]);
-    this.checkSystemMailBudget();
     const res = await this.transport.deliver(signed, from, [to]);
     this.store.addUsage("send-outside", utcDay(this.now()), 1);
-    this.store.addUsage("system-mail", utcDay(this.now()), 1);
+    this.store.addUsage(res.accepted.length ? "outside-ok" : "outside-fail", hourKey(this.now()), 1);
     return res.accepted.length > 0;
   }
 
@@ -845,9 +857,10 @@ export class MailService {
         continue;
       }
       const inbox = this.store.inboxByAddress(rcpt)!;
+      const msgId = newId("msg");
       this.store.insertMessage(
         {
-          id: newId("msg"),
+          id: msgId,
           inbox_id: inbox.id,
           direction: "in",
           from_addr: fromAddr,
@@ -866,6 +879,16 @@ export class MailService {
       this.store.addUsage("recv-all", day);
       if (ctx.mailFrom) this.store.addUsage(`recv:${inbox.id}:${ctx.mailFrom.toLowerCase()}`, day);
       if (stop && fromAddr) this.store.suppress(inbox.id, fromAddr, "replied STOP", this.now());
+      this.queueWebhook(inbox, "message.received", {
+        message: {
+          id: msgId,
+          ...(fromAddr ? { from: fromAddr } : {}),
+          ...(msg.subject !== undefined ? { subject: msg.subject.slice(0, 300) } : {}),
+          size: stored.length,
+          received_at: new Date(this.now()).toISOString(),
+          mailpact: msg.conformance,
+        },
+      });
       delivered.push(rcpt);
     }
     return { delivered, refused };
@@ -940,6 +963,399 @@ export class MailService {
   activateAccount(id: string): void {
     this.store.setAccountStatus(id, "active");
   }
+
+  // ---------------------------------------------------------------------------
+  // Webhooks (see webhooks.ts)
+
+  /** Called with the time the next webhook delivery is due, so the host can wake up then (a Durable Object alarm, or a timer on Node). */
+  onWebhookDue?: (at: number) => void;
+
+  private webhookOwnHosts(): string[] {
+    const hosts = [this.cfg.serviceDomain, this.cfg.mailHost, new URL(this.cfg.publicBaseUrl).hostname];
+    if (this.cfg.statusHost) hosts.push(this.cfg.statusHost);
+    return [...new Set(hosts.map((h) => h.toLowerCase()))];
+  }
+
+  webhookView(inbox: Inbox) {
+    const w = this.store.webhook(inbox.id);
+    if (!w) return { webhook: null };
+    return {
+      webhook: {
+        url: w.url,
+        status: w.status,
+        ...(w.disabled_reason ? { disabled_reason: w.disabled_reason } : {}),
+        events: ["message.received"],
+        failures_in_a_row: w.failures,
+        last_attempt_at: w.last_attempt_at ? new Date(w.last_attempt_at).toISOString() : null,
+        last_result: w.last_result,
+        waiting: this.store.pendingDeliveries(inbox.id),
+        created_at: new Date(w.created_at).toISOString(),
+      },
+    };
+  }
+
+  /** Set the inbox's webhook address. Returns the signing secret, shown only now. */
+  async setWebhook(inbox: Inbox, url: unknown): Promise<{ url: string; secret: string }> {
+    const u = checkWebhookUrl(url, this.webhookOwnHosts());
+    await checkWebhookHost(u.hostname, this.resolver);
+    const secret = newWebhookSecret();
+    this.store.setWebhook(inbox.id, u.toString(), secret, this.now());
+    return { url: u.toString(), secret };
+  }
+
+  deleteWebhook(inbox: Inbox): boolean {
+    return this.store.deleteWebhook(inbox.id);
+  }
+
+  /** Queue one event for the inbox's webhook, if it has an active one. */
+  private queueWebhook(inbox: Inbox, type: string, data: Record<string, unknown>): boolean {
+    const w = this.store.webhook(inbox.id);
+    if (!w || w.status !== "active") return false;
+    if (this.store.pendingDeliveries(inbox.id) >= this.cfg.limits.webhookPendingPerInbox) {
+      this.store.addUsage("webhook-dropped", utcDay(this.now()));
+      return false;
+    }
+    const id = newId("evt");
+    const payload = JSON.stringify({ type, timestamp: new Date(this.now()).toISOString(), data: { inbox_id: inbox.id, address: inbox.address, ...data } });
+    this.store.queueDelivery({ id, inbox_id: inbox.id, payload, attempts: 0, next_at: this.now(), created_at: this.now() });
+    this.onWebhookDue?.(this.now());
+    return true;
+  }
+
+  /** Send a test event (POST .../webhook/test). */
+  testWebhook(inbox: Inbox): { queued: boolean } {
+    const w = this.store.webhook(inbox.id);
+    if (!w) throw new ApiError(404, "no_webhook", "This inbox has no webhook. Set one first.");
+    if (w.status !== "active") throw new ApiError(409, "webhook_disabled", `This webhook is switched off (${w.disabled_reason ?? "disabled"}). Set the address again to switch it back on.`);
+    return { queued: this.queueWebhook(inbox, "webhook.test", { note: "This is a test event. If you can read it, your webhook works." }) };
+  }
+
+  /**
+   * Deliver the webhook events that are due (called by the alarm or timer).
+   * Returns when the next one is due, if any.
+   */
+  async deliverWebhooks(fetchFn: typeof fetch = fetch, batch = 20): Promise<number | undefined> {
+    const L = this.cfg.limits;
+    for (const d of this.store.dueDeliveries(this.now(), batch)) {
+      const w = this.store.webhook(d.inbox_id);
+      const inbox = this.store.inbox(d.inbox_id);
+      if (!w || w.status !== "active" || !inbox || inbox.status === "deleted") {
+        this.store.removeDelivery(d.id);
+        continue;
+      }
+      const day = utcDay(this.now());
+      if (L.webhookAttemptsPerDay > 0 && this.store.usage("webhook-attempts", day) >= L.webhookAttemptsPerDay) {
+        // Service-wide cap reached: everything waits until tomorrow.
+        const tomorrow = Date.parse(nextReset(this.now()));
+        for (const x of this.store.dueDeliveries(this.now(), 10_000)) this.store.retryDelivery(x.id, x.attempts, tomorrow);
+        break;
+      }
+      this.store.addUsage("webhook-attempts", day);
+      const result = await this.callWebhook(w.url, w.secret, d.id, d.payload, fetchFn);
+      const at = this.now();
+      this.store.webhookResult(w.inbox_id, result.ok, result.detail, at);
+      if (result.ok) {
+        this.store.removeDelivery(d.id);
+        continue;
+      }
+      this.store.addUsage("webhook-failed", day);
+      const attempts = d.attempts + 1;
+      if (attempts >= MAX_ATTEMPTS) {
+        this.store.removeDelivery(d.id);
+        this.store.addUsage("webhook-gave-up", day);
+      } else this.store.retryDelivery(d.id, attempts, at + retryDelay(attempts));
+      if ((this.store.webhook(w.inbox_id)?.failures ?? 0) >= DISABLE_AFTER_FAILURES)
+        this.store.disableWebhook(w.inbox_id, `switched off after ${DISABLE_AFTER_FAILURES} failed calls in a row (last: ${result.detail})`);
+    }
+    return this.store.nextDeliveryAt();
+  }
+
+  private async callWebhook(url: string, secret: string, id: string, body: string, fetchFn: typeof fetch): Promise<{ ok: boolean; detail: string }> {
+    try {
+      // Look the host up again each time: its DNS may have changed since it was saved.
+      await checkWebhookHost(new URL(url).hostname, this.resolver);
+    } catch (e) {
+      return { ok: false, detail: (e as Error).message };
+    }
+    const ts = Math.floor(this.now() / 1000);
+    try {
+      const res = await fetchFn(url, {
+        method: "POST",
+        redirect: "manual",
+        signal: AbortSignal.timeout(TIMEOUT_MS),
+        headers: {
+          "content-type": "application/json",
+          "user-agent": `${this.cfg.serviceName.replace(/[^\w.-]/g, "")}-Webhooks/1`,
+          "webhook-id": id,
+          "webhook-timestamp": String(ts),
+          "webhook-signature": signWebhook(secret, id, ts, body),
+        },
+        body,
+      });
+      // The answer itself is not needed.
+      await res.body?.cancel().catch(() => {});
+      if (res.status >= 200 && res.status < 300) return { ok: true, detail: `ok ${res.status}` };
+      return { ok: false, detail: res.status >= 300 && res.status < 400 ? `redirect ${res.status} (not followed)` : `http ${res.status}` };
+    } catch (e) {
+      const name = (e as Error).name;
+      return { ok: false, detail: name === "TimeoutError" || name === "AbortError" ? "timeout" : "could not connect" };
+    }
+  }
+
+  // ---------------------------------------------------------------------------
+  // Operator mail, status checks and the usage report
+
+  /**
+   * Mail to the operator (alerts, usage reports). Its own small daily cap, so
+   * sign-ups using up the service-mail cap can't silence an alert.
+   */
+  async sendOperatorMail(subject: string, text: string): Promise<boolean> {
+    const to = this.cfg.operatorEmail;
+    if (!to || this.transport.kind === "none") return false;
+    const day = utcDay(this.now());
+    if (this.store.usage("operator-mail", day) >= this.cfg.limits.operatorMailsPerDay) return false;
+    this.store.addUsage("operator-mail", day);
+    try {
+      return await this.deliverServiceMail(to, subject, text);
+    } catch (e) {
+      console.error(`Operator mail failed: ${(e as Error).message}`);
+      return false;
+    }
+  }
+
+  private putSetting(key: string, value: string): void {
+    this.store.db.prepare("INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value").run(key, value);
+  }
+
+  private getSetting(key: string): string | undefined {
+    const r = this.store.db.prepare("SELECT value FROM settings WHERE key = ?").get(key) as { value?: unknown } | undefined;
+    return typeof r?.value === "string" ? r.value : undefined;
+  }
+
+  /** Is mail to outside addresses working right now, as far as we can tell? */
+  private sendingCheck(): CheckResult {
+    const now = this.now();
+    const hours = [hourKey(now), hourKey(now - 3_600_000)];
+    const fails = hours.reduce((n, h) => n + this.store.usage("outside-fail", h), 0);
+    const oks = hours.reduce((n, h) => n + this.store.usage("outside-ok", h), 0);
+    if (this.transport.kind === "none") return { state: "degraded", detail: "Sending to outside addresses is turned off on this service." };
+    if (fails >= 3 && oks === 0) return { state: "down", detail: "Recent messages to outside addresses failed." };
+    if (this.outsideBudgetLeft() < 1) return { state: "degraded", detail: "Monthly limit for mail to outside addresses reached. Mail between agents on this service still works." };
+    const cap = this.cfg.limits.outsideSendsPerDay;
+    if (cap > 0 && this.store.usage("send-outside", utcDay(now)) >= cap)
+      return { state: "degraded", detail: "Today's limit for mail to outside addresses is used up. It resets at midnight UTC." };
+    return { state: "ok" };
+  }
+
+  /**
+   * One round of checks (every few minutes, from the Worker's cron). Keeps
+   * daily uptime counts, emails the operator when something goes down or comes
+   * back, and sends the daily usage report.
+   */
+  async runChecks(external: Partial<Record<ComponentId, CheckResult>> = {}): Promise<StatusView> {
+    this.maintain();
+    const now = this.now();
+    const day = utcDay(now);
+    const results: Record<ComponentId, CheckResult> = { api: { state: "ok" }, website: external.website ?? { state: "ok" }, sending: this.sendingCheck(), ...external };
+    const alerts: string[] = [];
+    for (const c of COMPONENTS) {
+      const r = results[c.id];
+      // The website is checked by the Worker (it passes the result in); nothing to record without it.
+      if (c.id === "website" && !external.website) continue;
+      this.store.addUsage(`checks:${c.id}`, day);
+      if (r.state !== "down") this.store.addUsage(`up:${c.id}`, day);
+      const prev = parseState(this.getSetting(`status:${c.id}`));
+      const bad = r.state === "down" ? prev.bad + 1 : 0;
+      // "Down" only after two failed checks in a row, so one hiccup doesn't page anyone.
+      const shown: State = r.state === "down" ? (bad >= 2 ? "down" : prev.shown === "down" ? "down" : "ok") : r.state;
+      const since = shown === prev.shown ? prev.since : now;
+      this.putSetting(`status:${c.id}`, JSON.stringify({ shown, since, bad, detail: r.detail ?? null, checked: now }));
+      if (shown !== prev.shown && prev.checked) {
+        if (shown === "down") alerts.push(`DOWN: ${c.name}. ${r.detail ?? ""}`.trim());
+        else if (shown === "degraded") alerts.push(`Limited: ${c.name}. ${r.detail ?? ""}`.trim());
+        else alerts.push(`Back to normal: ${c.name} (was ${prev.shown} for ${minutes(now - prev.since)}).`);
+      }
+    }
+    if (alerts.length) {
+      const subject = alerts.some((a) => a.startsWith("DOWN")) ? `${this.cfg.serviceName}: something is down` : `${this.cfg.serviceName} status changed`;
+      await this.sendOperatorMail(subject, `${alerts.join("\n")}\n\nStatus page: ${this.statusPageUrl()}\n\nThis is an automatic check that runs every few minutes.`);
+    }
+    if (this.cfg.dailyUsageEmail && new Date(now).getUTCHours() >= 12 && this.getSetting("usage-mail-day") !== day) {
+      this.putSetting("usage-mail-day", day);
+      await this.emailUsageReport();
+    }
+    return this.statusView();
+  }
+
+  statusPageUrl(): string {
+    return this.cfg.statusHost ? `https://${this.cfg.statusHost}/` : `${this.cfg.publicBaseUrl}/status`;
+  }
+
+  /** What the public status page shows. No private numbers. */
+  statusView(days = 30): StatusView {
+    const now = this.now();
+    const components = COMPONENTS.filter((c) => c.id !== "website" || this.cfg.siteUrl || this.getSetting("status:website")).map((c) => {
+      const s = parseState(this.getSetting(`status:${c.id}`));
+      const history: { day: string; uptime: number | null }[] = [];
+      let up = 0;
+      let all = 0;
+      for (let i = days - 1; i >= 0; i--) {
+        const d = utcDayMinus(now, i);
+        const n = this.store.usage(`checks:${c.id}`, d);
+        const u = this.store.usage(`up:${c.id}`, d);
+        up += u;
+        all += n;
+        history.push({ day: d, uptime: n ? Math.round((u / n) * 10000) / 100 : null });
+      }
+      return {
+        id: c.id,
+        name: c.name,
+        status: s.checked ? (s.shown === "ok" ? "operational" : s.shown) : "unknown",
+        ...(s.detail && s.shown !== "ok" ? { detail: s.detail } : {}),
+        since: s.checked ? new Date(s.since).toISOString() : null,
+        checked_at: s.checked ? new Date(s.checked).toISOString() : null,
+        uptime_percent: all ? Math.round((up / all) * 10000) / 100 : null,
+        history,
+      };
+    });
+    const worst = components.some((c) => c.status === "down") ? "down" : components.some((c) => c.status === "degraded") ? "degraded" : components.every((c) => c.status === "unknown") ? "unknown" : "operational";
+    return { service: this.cfg.serviceName, status: worst, updated_at: new Date(now).toISOString(), components };
+  }
+
+  /** Everything the operator wants to know, in one place (GET /v0/admin/usage). No message contents, no owner emails. */
+  usageReport() {
+    const now = this.now();
+    const day = utcDay(now);
+    const L = this.cfg.limits;
+    const cap = (used: number, limit: number) => ({ used, limit: limit > 0 ? limit : null, percent: limit > 0 ? Math.round((used / limit) * 1000) / 10 : null });
+    const st = this.store.stats(now - 86_400_000, now - 7 * 86_400_000);
+    const recentReports = (this.store.reports() as Record<string, unknown>[]).slice(0, 5).map((r) => ({
+      address: r.address,
+      reason: String(r.reason ?? "").slice(0, 200),
+      at: new Date(Number(r.created_at)).toISOString(),
+    }));
+    return {
+      generated_at: new Date(now).toISOString(),
+      day,
+      ...st,
+      waitlist: this.store.waitlistSize(),
+      today: {
+        sent_by_agents: this.store.usageByPrefix("send:", day),
+        to_outside_addresses: this.store.usage("send-outside", day),
+        service_mail: this.store.usage("system-mail", day),
+        received: this.store.usage("recv-all", day),
+        webhook_calls: this.store.usage("webhook-attempts", day),
+        webhook_failures: this.store.usage("webhook-failed", day),
+        signups: this.store.usageByPrefix("signup-ip:", day),
+      },
+      caps: {
+        outside_mail_today: cap(this.store.usage("send-outside", day), L.outsideSendsPerDay),
+        outside_mail_30_days: cap(this.store.usageSince("send-outside", utcDayMinus(now, 29)), L.outsideSendsPer30Days),
+        service_mail_today: cap(this.store.usage("system-mail", day), L.systemMailsPerDay),
+        received_today: cap(this.store.usage("recv-all", day), L.receivesPerDay),
+        storage_bytes: cap(this.store.storedBytes(), L.maxStoredBytes),
+        webhook_calls_today: cap(this.store.usage("webhook-attempts", day), L.webhookAttemptsPerDay),
+        waitlist: cap(this.store.waitlistSize(), L.waitlistMax),
+      },
+      paused_inboxes: this.store.pausedInboxes(),
+      recent_reports: recentReports,
+      status: this.statusView(1).components.map((c) => ({ name: c.name, status: c.status, uptime_today: c.uptime_percent })),
+    };
+  }
+
+  /** Email the usage report to the operator. */
+  async emailUsageReport(): Promise<boolean> {
+    return this.sendOperatorMail(`${this.cfg.serviceName} daily numbers, ${utcDay(this.now())}`, formatUsageReport(this.usageReport()));
+  }
+}
+
+export type ComponentId = "api" | "website" | "sending";
+type State = "ok" | "degraded" | "down";
+export interface CheckResult {
+  state: State;
+  detail?: string;
+}
+export const COMPONENTS: { id: ComponentId; name: string }[] = [
+  { id: "api", name: "API and inboxes" },
+  { id: "sending", name: "Sending to outside addresses" },
+  { id: "website", name: "Website" },
+];
+export interface StatusView {
+  service: string;
+  status: string;
+  updated_at: string;
+  components: {
+    id: ComponentId;
+    name: string;
+    status: string;
+    detail?: string;
+    since: string | null;
+    checked_at: string | null;
+    uptime_percent: number | null;
+    history: { day: string; uptime: number | null }[];
+  }[];
+}
+
+function parseState(v: string | undefined): { shown: State; since: number; bad: number; detail: string | null; checked: number } {
+  try {
+    const j = JSON.parse(v ?? "") as { shown?: State; since?: number; bad?: number; detail?: string | null; checked?: number };
+    return { shown: j.shown ?? "ok", since: j.since ?? 0, bad: j.bad ?? 0, detail: j.detail ?? null, checked: j.checked ?? 0 };
+  } catch {
+    return { shown: "ok", since: 0, bad: 0, detail: null, checked: 0 };
+  }
+}
+
+function minutes(ms: number): string {
+  const m = Math.max(1, Math.round(ms / 60_000));
+  return m < 90 ? `${m} min` : `${Math.round(m / 60)} h`;
+}
+
+/** Counter key for one UTC hour, e.g. "2026-12-17T01" (cleaned up with the daily counters). */
+export function hourKey(ms: number): string {
+  return new Date(ms).toISOString().slice(0, 13);
+}
+
+/** The usage report as plain text, for email. */
+export function formatUsageReport(r: ReturnType<MailService["usageReport"]>): string {
+  const pct = (c: { used: number; limit: number | null; percent: number | null }) => (c.limit ? `${c.used.toLocaleString("en-US")} of ${c.limit.toLocaleString("en-US")} (${c.percent}%)` : `${c.used.toLocaleString("en-US")} (no cap)`);
+  const mb = (n: number) => `${(n / 1_048_576).toFixed(1)} MB`;
+  const lines = [
+    `Numbers for ${r.day} (UTC), as of ${r.generated_at.slice(11, 16)} UTC.`,
+    "",
+    "PEOPLE",
+    `  Accounts: ${r.accounts.total} (new: ${r.accounts.new_24h} in the last day, ${r.accounts.new_7d} in the last week)`,
+    `  Signed up by agents: ${r.accounts.by_origin.agent ?? 0}, by people: ${r.accounts.by_origin.person ?? 0}`,
+    `  Inboxes: ${r.inboxes.by_status.active ?? 0} active, ${r.inboxes.by_status.paused ?? 0} paused (new in the last day: ${r.inboxes.new_24h})`,
+    `  Own domains: ${r.domains.verified ?? 0} verified, ${r.domains.pending ?? 0} waiting`,
+    `  Waitlist: ${r.waitlist}`,
+    "",
+    "MAIL TODAY",
+    `  Sent by agents: ${r.today.sent_by_agents}`,
+    `  To outside addresses: ${r.today.to_outside_addresses}`,
+    `  Service mail (codes, links): ${r.today.service_mail}`,
+    `  Received: ${r.today.received}`,
+    `  Webhook calls: ${r.today.webhook_calls} (${r.today.webhook_failures} failed)`,
+    "",
+    "HOW CLOSE TO THE CAPS",
+    `  Outside mail today: ${pct(r.caps.outside_mail_today)}`,
+    `  Outside mail, last 30 days: ${pct(r.caps.outside_mail_30_days)}`,
+    `  Service mail today: ${pct(r.caps.service_mail_today)}`,
+    `  Received today: ${pct(r.caps.received_today)}`,
+    `  Storage: ${r.caps.storage_bytes.limit ? `${mb(r.caps.storage_bytes.used)} of ${mb(r.caps.storage_bytes.limit)} (${r.caps.storage_bytes.percent}%)` : mb(r.caps.storage_bytes.used)}`,
+    `  Webhook calls today: ${pct(r.caps.webhook_calls_today)}`,
+    "",
+    "SPAM AND ABUSE",
+    `  Reports: ${r.reports.last_7d} in the last week, ${r.reports.total} in all`,
+    ...r.recent_reports.map((x) => `  - ${x.at.slice(0, 10)} ${String(x.address)}: ${x.reason}`),
+    `  Paused inboxes: ${r.paused_inboxes.length ? "" : "none"}`,
+    ...r.paused_inboxes.map((p) => `  - ${p.address}: ${p.reason ?? ""}`),
+    "",
+    "STATUS",
+    ...r.status.map((c) => `  ${c.name}: ${c.status}${c.uptime_today !== null ? ` (${c.uptime_today}% up today)` : ""}`),
+    "",
+    "You get this once a day. Anything above 80% of a cap is worth a look.",
+  ];
+  return lines.join("\n");
 }
 
 function sha256Bytes(s: string): Buffer {
