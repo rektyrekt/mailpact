@@ -57,15 +57,27 @@ export function dkimValue(d: Domain): string {
   return `v=DKIM1; k=rsa; p=${d.dkim_public_b64}`;
 }
 
+/** Where a domain's MX must point: SES's receiving host for customer domains when SES is on, else our own mail host. */
+export function mxHostFor(cfg: ServiceConfig, d: Domain): string {
+  return cfg.ses && d.account_id !== null ? `inbound-smtp.${cfg.ses.region}.amazonaws.com` : cfg.mailHost;
+}
+
+/** What the domain's SPF record must contain for our sending to pass. */
+export function spfMechanismFor(cfg: ServiceConfig, d: Domain): string {
+  return cfg.ses && d.account_id !== null ? "include:amazonses.com" : `a:${cfg.mailHost}`;
+}
+
 /** Everything a domain owner adds at their DNS provider. */
 export function recordsFor(cfg: ServiceConfig, d: Domain): DnsRecordToAdd[] {
+  const mxHost = mxHostFor(cfg, d);
+  const spf = spfMechanismFor(cfg, d);
   const rel = (name: string) => (name === d.name ? "@" : name.slice(0, -(d.name.length + 1)));
   const rec = (r: Omit<DnsRecordToAdd, "host">): DnsRecordToAdd => ({ ...r, host: rel(r.name) });
   const out: DnsRecordToAdd[] = [];
   if (d.account_id !== null)
     out.push(rec({ purpose: "Proves you own this domain", type: "TXT", name: `${VERIFY_LABEL}.${d.name}`, value: `mps-verify=${d.verify_token}`, required: true }));
   out.push(
-    rec({ purpose: "Sends this domain's mail to the service", type: "MX", name: d.name, value: cfg.mailHost, priority: 10, required: true, note: "Replaces any other MX records: all mail for this domain will come to the service." }),
+    rec({ purpose: "Sends this domain's mail to the service", type: "MX", name: d.name, value: mxHost, priority: 10, required: true, note: "Replaces any other MX records: all mail for this domain will come to the service." }),
     rec({
       purpose: "DKIM: lets receivers check that mail really came from this domain",
       type: "TXT",
@@ -78,9 +90,9 @@ export function recordsFor(cfg: ServiceConfig, d: Domain): DnsRecordToAdd[] {
       purpose: "SPF: lists the servers allowed to send this domain's mail",
       type: "TXT",
       name: d.name,
-      value: `v=spf1 a:${cfg.mailHost} ~all`,
+      value: `v=spf1 ${spf} ~all`,
       required: false,
-      note: "A domain may have only one SPF record. If it already has one, add a:" + cfg.mailHost + " to it. If the service sends through a relay, also add the relay's include: here.",
+      note: `A domain may have only one SPF record. If it already has one, add ${spf} to it.`,
     }),
     rec({ purpose: "DMARC: tells receivers what to do with mail that fails the checks", type: "TXT", name: `_dmarc.${d.name}`, value: "v=DMARC1; p=none", required: false, note: "Start with p=none; move to p=quarantine once mail flows well." }),
     rec({ purpose: "Mailpact discovery: tells other agents this domain speaks Mailpact", type: "TXT", name: `${DNS_LABEL}.${d.name}`, value: `v=${DNS_VERSION}; policy=${policyUrl(cfg, d.name)}`, required: false }),
@@ -152,14 +164,14 @@ export async function checkRecords(cfg: ServiceConfig, d: Domain, resolver: DnsR
   for (const r of recordsFor(cfg, d)) {
     if (r.type === "MX") {
       const found = await mx(resolver, r.name);
-      out.push({ name: r.name, type: "MX", required: r.required, ok: found.includes(cfg.mailHost.toLowerCase()), found });
+      out.push({ name: r.name, type: "MX", required: r.required, ok: found.includes(mxHostFor(cfg, d).toLowerCase()), found });
       continue;
     }
     const found = await txt(resolver, r.name);
     const norm = (s: string) => s.replace(/\s+/g, "");
     let ok: boolean;
     if (r.name.startsWith(`${DNS_LABEL}.`)) ok = found.some((f) => parseDnsRecord(f)?.policy === policyUrl(cfg, d.name));
-    else if (r.value.startsWith("v=spf1")) ok = found.some((f) => f.startsWith("v=spf1") && f.includes(`a:${cfg.mailHost}`));
+    else if (r.value.startsWith("v=spf1")) ok = found.some((f) => f.startsWith("v=spf1") && f.includes(spfMechanismFor(cfg, d)));
     else if (r.value.startsWith("v=DMARC1")) ok = found.some((f) => f.startsWith("v=DMARC1"));
     else ok = found.some((f) => norm(f) === norm(r.value));
     out.push({ name: r.name, type: "TXT", required: r.required, ok, found });

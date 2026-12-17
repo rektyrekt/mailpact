@@ -22,6 +22,8 @@ import { SocketSmtpTransport } from "./smtp-client.js";
 import type { Row, SqlDb, SqlValue } from "./sql.js";
 import type { OutboundTransport } from "./transport.js";
 import { ipBucket } from "./util.js";
+import { SesClient } from "./aws.js";
+import { DomainRoutingTransport, handleSesNotification, SesDomainProvider, SesTransport } from "./ses.js";
 import { forwardToOperator, handleEmail, type IncomingEmail } from "./worker-email.js";
 import { gate, type RateLimit } from "./worker-gate.js";
 
@@ -116,7 +118,7 @@ export class MailServiceObject extends DurableObject<Env> {
     super(ctx, env);
     const cfg = { ...configFromEnv(stringVars(env)), resolver: dohResolver(fetch) };
     const out = cfg.outbound;
-    const transport: OutboundTransport =
+    const base: OutboundTransport =
       out.type === "relay"
         ? new SocketSmtpTransport({
             host: out.host,
@@ -129,7 +131,10 @@ export class MailServiceObject extends DurableObject<Env> {
         : out.type === "cloudflare" && env.EMAIL
           ? new CloudflareEmailTransport(env.EMAIL)
           : noOutside;
-    const svc = new MailService(cfg, { store: new Store(new DurableSql(ctx.storage.sql)), transport });
+    // Custom domains: their mail goes through Amazon SES (Cloudflare only serves our own domain).
+    const ses = cfg.ses ? new SesClient(cfg.ses) : undefined;
+    const transport = ses ? new DomainRoutingTransport(cfg.serviceDomain, base, new SesTransport(ses)) : base;
+    const svc = new MailService(cfg, { store: new Store(new DurableSql(ctx.storage.sql)), transport, ...(ses ? { domainProvider: new SesDomainProvider(ses) } : {}) });
     // Webhook calls happen in the object's alarm, never while answering a request.
     svc.onWebhookDue = (at) => {
       ctx.waitUntil(
@@ -209,12 +214,33 @@ async function alertDirectly(env: Env, vars: Record<string, string>, err: unknow
   }
 }
 
+/** Amazon SES announcing received mail for a custom domain (through SNS). */
+async function sesInbound(req: Request, env: Env): Promise<Response> {
+  const vars = stringVars(env);
+  const notFound = () => new Response("Not found", { status: 404 });
+  if (!vars.MPS_SES_TOPIC_ARN || !vars.MPS_INBOUND_SECRET) return notFound();
+  // Works as soon as the SES settings exist, even before custom domains are offered,
+  // so the setup can confirm SNS's subscription and the real-mail test can run.
+  const cfg = configFromEnv({ ...vars, MPS_CUSTOM_DOMAINS: "ses" });
+  if (!cfg.ses) return notFound();
+  // SNS messages are at most 256 KB.
+  const len = Number(req.headers.get("content-length") ?? "0");
+  if (len > 300_000) return new Response("Too large", { status: 413 });
+  const body = await req.text();
+  if (body.length > 300_000) return new Response("Too large", { status: 413 });
+  const r = await handleSesNotification(body, new SesClient(cfg.ses), (q) => service(env).fetch(q), vars.MPS_INBOUND_SECRET, cfg.limits.maxMessageBytes);
+  if (r.status >= 400) console.log(`SES notification: ${r.status} ${r.note}`);
+  return new Response(r.note, { status: r.status });
+}
+
 function service(env: Env) {
   return env.SERVICE.get(env.SERVICE.idFromName("main"));
 }
 
 export default {
   async fetch(req: Request, env: Env): Promise<Response> {
+    const url = new URL(req.url);
+    if (req.method === "POST" && url.pathname === "/v0/inbound/ses") return sesInbound(req, env);
     return (await gate(req, env)) ?? service(env).fetch(req);
   },
   async scheduled(controller: { scheduledTime: number }, env: Env): Promise<void> {

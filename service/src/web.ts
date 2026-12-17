@@ -275,7 +275,7 @@ export function registerWebRoutes(svc: MailService): (req: Request, ip: string, 
   on("GET", "/web/domains", (c) => {
     const email = owner(c);
     const domains = svc.store.accountsOfOwner(email).flatMap((a) => svc.store.domainsOf(a.id));
-    return { enabled: cfg.allowCustomDomains, service_domain: cfg.serviceDomain, domains: domains.map(domainView) };
+    return { enabled: svc.customDomainsFor({ owner_email: email }), service_domain: cfg.serviceDomain, domains: domains.map(domainView) };
   });
   on("POST", "/web/domains", async (c) => {
     const { domain } = await svc.addDomain(mainAccount(c), (await c.body()).domain);
@@ -291,11 +291,11 @@ export function registerWebRoutes(svc: MailService): (req: Request, ip: string, 
   on("POST", "/web/domains/:domain/verify", async (c) => {
     const { account, name } = ownedDomain(c);
     const r = await svc.verifyDomain(account, name);
-    return { ...domainView(r.domain), verified: r.verified, checks: r.checks.map((x) => ({ name: x.name, type: x.type, ok: x.ok, required: x.required })) };
+    return { ...domainView(r.domain), verified: r.verified, checks: r.checks.map((x) => ({ name: x.name, type: x.type, ok: x.ok, required: x.required, ...(x.type === "PROVIDER" ? { detail: x.found?.[0] ?? "" } : {}) })) };
   });
-  on("DELETE", "/web/domains/:domain", (c) => {
+  on("DELETE", "/web/domains/:domain", async (c) => {
     const { account, name } = ownedDomain(c);
-    svc.deleteDomain(account, name);
+    await svc.deleteDomain(account, name);
     return { deleted: true };
   });
 

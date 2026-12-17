@@ -7,7 +7,7 @@ import { dirname, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import type { ServiceConfig } from "./config.js";
 import { Store } from "./db.js";
-import { MailService } from "./service.js";
+import { type DomainMailProvider, MailService } from "./service.js";
 import type { SqlDb } from "./sql.js";
 import { type OutboundTransport, makeTransport } from "./transport.js";
 
@@ -19,8 +19,9 @@ export function openSqliteFile(path: string): SqlDb {
 }
 
 /** The service with Node defaults: <dataDir>/service.db and the configured outbound transport. */
-export function nodeService(cfg: ServiceConfig, opts: { store?: Store; transport?: OutboundTransport } = {}): MailService {
+export function nodeService(cfg: ServiceConfig, opts: { store?: Store; transport?: OutboundTransport; domainProvider?: DomainMailProvider } = {}): MailService {
   return new MailService(cfg, {
+    ...(opts.domainProvider ? { domainProvider: opts.domainProvider } : {}),
     store: opts.store ?? new Store(openSqliteFile(join(cfg.dataDir, "service.db"))),
     transport: opts.transport ?? makeTransport(cfg.outbound, cfg.dataDir),
   });

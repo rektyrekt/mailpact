@@ -538,7 +538,7 @@ function renderDomains() {
                 type: "button",
                 onclick: () =>
                   domainAction("POST", `/web/domains/${enc}/verify`, {}, (r) =>
-                    toast(r.verified ? "All set: the domain is verified." : `Not yet. Still missing: ${r.checks.filter((c) => c.required && !c.ok).map((c) => `${c.type} ${c.name}`).join(", ")}`),
+                    toast(r.verified ? "All set: the domain is verified." : `Not yet. Still missing: ${r.checks.filter((c) => c.required && !c.ok).map((c) => (c.type === "PROVIDER" ? `${c.name} is ${c.detail}` : `${c.type} ${c.name}`)).join(", ")}`),
                   ),
               },
               "Check my records",
