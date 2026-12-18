@@ -9,13 +9,13 @@
     "subfolder": "mcp-server"
   },
   "websiteUrl": "https://github.com/rektyrekt/mailpact/tree/main/mcp-server",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "packages": [
     {
       "registryType": "mcpb",
-      "identifier": "https://github.com/rektyrekt/mailpact/releases/download/mcp-v0.2.0/mailpact-mcp-0.2.0.mcpb",
-      "version": "0.2.0",
-      "fileSha256": "dac5fa74d3e4edfd1e2b28352362a95c8576e0b1ebdd949c24a647684a44125d",
+      "identifier": "https://github.com/rektyrekt/mailpact/releases/download/mcp-v0.3.0/mailpact-mcp-0.3.0.mcpb",
+      "version": "0.3.0",
+      "fileSha256": "filled-in-by-npm-run-build-mcpb",
       "transport": {
         "type": "stdio"
       }
