@@ -63,6 +63,8 @@ describe("parseCalendar", () => {
     expect(parseCalendar(ics("DTSTART;TZID=Eastern Standard Time:20260701T100000"))!.events[0]!.start).toBe("2026-07-01T14:00:00.000Z");
     const allDay = parseCalendar(ics("DTSTART;VALUE=DATE:20261224"))!.events[0]!;
     expect(allDay).toMatchObject({ start: "2026-12-24", end: "2026-12-25", allDay: true });
+    expect(describeEventTime(allDay)).toBe("all day on 2026-12-24");
+    expect(describeEventTime({ ...allDay, end: "2026-12-27" })).toBe("all day, 2026-12-24 to 2026-12-26");
     expect(parseCalendar(ics("DTSTART:20261224T090000Z\r\nDURATION:PT1H30M"))!.events[0]!.end).toBe("2026-12-24T10:30:00.000Z");
     const unknown = parseCalendar(ics("DTSTART;TZID=Mars/Olympus:20261224T090000"))!.events[0]!;
     expect(unknown).toMatchObject({ start: "2026-12-24T09:00:00", localTimeOnly: true, timezone: "Mars/Olympus" });

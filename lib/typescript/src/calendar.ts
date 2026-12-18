@@ -520,7 +520,11 @@ export function buildInviteResponse(opts: InviteResponseOptions): BuiltCalendar 
 /** A one-line, human description of an event's time, e.g. for an email's text. */
 export function describeEventTime(e: Pick<CalendarEvent, "start" | "end" | "allDay" | "timezone" | "localTimeOnly">): string {
   if (!e.start) return "time not given";
-  if (e.allDay) return e.end && e.end !== e.start ? `all day, ${e.start} to ${e.end} (end date not included)` : `all day on ${e.start}`;
+  if (e.allDay) {
+    // DTEND of an all-day event is the day after the last day.
+    const last = e.end && /^\d{4}-\d{2}-\d{2}$/.test(e.end) ? new Date(Date.parse(`${e.end}T00:00:00Z`) - 86_400_000).toISOString().slice(0, 10) : undefined;
+    return last && last > e.start ? `all day, ${e.start} to ${last}` : `all day on ${e.start}`;
+  }
   const fmt = (v: string) => (/Z$/.test(v) ? `${v.slice(0, 10)} ${v.slice(11, 16)} UTC` : `${v.replace("T", " ").slice(0, 16)}${e.timezone ? ` (${e.timezone})` : ""}`);
   return e.end ? `${fmt(e.start)} to ${fmt(e.end)}` : fmt(e.start);
 }
