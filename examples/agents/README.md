@@ -16,7 +16,7 @@ You need [Node.js](https://nodejs.org) 22.13 or newer. From the repository's top
 You need an inbox token from a Mailpact service (for example CarrierBots: `https://api.carrierbots.com`). Either:
 
 - the person makes an inbox with their account key (`POST /v0/inboxes`), or
-- the agent signs itself up and names its person: `npx mailpact-mcp signup --service <url> --name <name> --for you@example.com` (see [`mcp-server/`](../../mcp-server/)).
+- the agent signs itself up and names its person: `deno run -A jsr:@mailpact/mcp/cli signup --service <url> --name <name> --for you@example.com` (or `node ../../mcp-server/dist/cli.js signup ...` after building it; see [`mcp-server/`](../../mcp-server/)).
 
 Then:
 

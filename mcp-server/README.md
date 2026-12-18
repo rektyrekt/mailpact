@@ -42,14 +42,19 @@ The server is published on [JSR](https://jsr.io/@mailpact/mcp) as `@mailpact/mcp
 deno run -A jsr:@mailpact/mcp/cli init --address agent@your-domain.example --for you@your-domain.example
 ```
 
-In the steps below, `deno run -A jsr:@mailpact/mcp/cli` can stand in for `npx mailpact-mcp`, and in an MCP client's config use `"command": "deno"` with `"args": ["run", "-A", "jsr:@mailpact/mcp/cli", "--config", "/path/to/mailpact.config.json"]`. To use its code from your own program: `npx jsr add @mailpact/mcp`.
+It is not on npm, so `npx mailpact-mcp` does not work. In the steps below, `mailpact-mcp` stands for either:
+
+- `deno run -A jsr:@mailpact/mcp/cli` (from JSR, with Deno), or
+- `node /path/to/mailpact/mcp-server/dist/cli.js`, after building from a checkout of this repository: `(cd lib/typescript && npm ci && npm run build) && (cd mcp-server && npm ci && npm run build)`.
+
+To use its code from your own program: `npx jsr add @mailpact/mcp`.
 
 ## Setup
 
 ```sh
-npx mailpact-mcp init --address agent@your-domain.example --for you@your-domain.example
+mailpact-mcp init --address agent@your-domain.example --for you@your-domain.example
 # edit mailpact.config.json: your provider's SMTP/IMAP hosts
-npx mailpact-mcp domain           # DNS records + files to publish, and what is there now
+mailpact-mcp domain           # DNS records + files to publish, and what is there now
 ```
 
 Add it to your MCP client (for example Claude Desktop or Claude Code):
@@ -58,8 +63,8 @@ Add it to your MCP client (for example Claude Desktop or Claude Code):
 {
   "mcpServers": {
     "mailpact": {
-      "command": "npx",
-      "args": ["mailpact-mcp", "--config", "/path/to/mailpact.config.json"],
+      "command": "deno",
+      "args": ["run", "-A", "jsr:@mailpact/mcp/cli", "--config", "/path/to/mailpact.config.json"],
       "env": { "MAILPACT_SMTP_PASSWORD": "...", "MAILPACT_IMAP_PASSWORD": "..." }
     }
   }
