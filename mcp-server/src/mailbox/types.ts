@@ -12,6 +12,11 @@ export interface MailboxSummary {
   date?: string;
   seen: boolean;
   size?: number;
+  /**
+   * The provider says this came from the mailbox owner's own address and passed DMARC
+   * (for example a forward from them). mailpact_read checks this again itself.
+   */
+  from_owner?: boolean;
 }
 
 export interface Envelope {
