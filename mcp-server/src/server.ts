@@ -16,6 +16,7 @@ import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import {
   type Address,
   type ApprovalCategory,
+  agentOfAlignment,
   type AuthResults,
   type Decision,
   type FetchLike,
@@ -603,7 +604,16 @@ export function createMailpactServer(config: LoadedConfig, deps: ServerDeps): Mc
         if (!config.receiving?.authservId) return { result: "unknown", note: "No trusted mail server is configured, so the sender can't be checked." };
         const r = readAuthenticationResults(msg.headers, config.receiving.authservId);
         const genuine = msg.from ? senderAuthenticated(r, msg.from.address) : false;
+        const actsFor = msg.disclosure.agentOf.length ? agentOfAlignment(msg.disclosure.agentOf, r) : undefined;
         return {
+          ...(actsFor
+            ? {
+                acts_for_checked: actsFor.aligned,
+                ...(actsFor.unaligned.length
+                  ? { acts_for_unchecked: actsFor.unaligned, acts_for_note: "These responsible-person addresses are not on a domain that signed this email, so they are only the sender's claim." }
+                  : {}),
+              }
+            : {}),
           result: genuine ? "genuine" : r.dmarc === "fail" ? "failed" : "not-proven",
           dkim: r.dkim.map((d) => `${d.result}${d.domain ? ` (${d.domain})` : ""}`),
           spf: r.spf ?? "none",

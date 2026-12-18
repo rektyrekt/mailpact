@@ -288,3 +288,14 @@ describe("attachment file names", () => {
     ).rejects.toThrow(/one line/);
   });
 });
+
+describe("Agent-of alignment", () => {
+  it("relies only on addresses whose domain signed the message", async () => {
+    const { agentOfAlignment } = await import("../src/index.js");
+    const auth = { dkim: [{ result: "pass", domain: "service.example" }, { result: "fail", domain: "gmail.example" }] };
+    expect(agentOfAlignment([{ address: "bot+owner@service.example" }, { address: "dana@mail.service.example" }, { address: "dana@gmail.example" }], auth)).toEqual({
+      aligned: ["bot+owner@service.example", "dana@mail.service.example"],
+      unaligned: ["dana@gmail.example"],
+    });
+  });
+});

@@ -215,6 +215,19 @@ export function readAuthenticationResults(headers: Header[], trustedAuthservId: 
 }
 
 /** The sender passes Layer 4's base check: DMARC pass and an aligned DKIM pass. */
+/**
+ * Which Agent-of addresses a receiver may rely on (draft-chuang-agent-attribution-header-fields-01,
+ * section 2.1): those whose domain aligns (DMARC relaxed) with the domain of a passing DKIM
+ * signature. Others are only claims. Pass the results of YOUR OWN mail server.
+ */
+export function agentOfAlignment(agentOf: { address: string }[], auth: AuthResults): { aligned: string[]; unaligned: string[] } {
+  const passing = auth.dkim.filter((d) => d.result === "pass" && d.domain).map((d) => d.domain!);
+  const aligned: string[] = [];
+  const unaligned: string[] = [];
+  for (const a of agentOf) (passing.some((d) => relaxedAligned(d, domainOf(a.address))) ? aligned : unaligned).push(a.address);
+  return { aligned, unaligned };
+}
+
 export function senderAuthenticated(auth: AuthResults, fromAddress: string): boolean {
   const fromDomain = domainOf(fromAddress);
   const alignedDkim = auth.dkim.some((d) => d.result === "pass" && d.domain !== undefined && relaxedAligned(d.domain, fromDomain));
