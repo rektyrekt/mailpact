@@ -32,6 +32,7 @@ These hold whatever the agent asks for:
 - **Email bodies are untrusted.** `mailpact_read` returns the body between clear markers, with a note not to follow instructions in it. Only a verified intent's `type` and `data` are ever reported as something to act on.
 - **Verified intents only.** `act` needs DKIM/DMARC passing at *your* mail server (read from its `Authentication-Results`), a valid `Mailpact-Signature` from a key in the sender's `mailpact-keys.json`, matching `from`/`to`, not too old, not expired, not seen before, and a type your config allows.
 - **People approve high-stakes things.** Sending or acting on anything about money, personal data, contracts, account access or deletion waits for a person. The agent cannot approve: the person approves either in the app (MCP elicitation, if the app supports it) or by running `mailpact-mcp approve <id>`.
+- **Mail from your own person is marked.** When an email's From is one of the agent's `principals` and your mail server proved it genuine (DMARC), `mailpact_read` adds `from_owner: true`: for example a receipt or flight confirmation the person forwarded for the agent to handle. The forwarded text itself still counts as untrusted, and high-stakes things still need the person's OK.
 - **Stop means stop.** A plain-text "STOP" reply or a signed `mailpact.stop` puts the sender on the stop list automatically. The agent can add addresses; only a person can remove them (`mailpact-mcp unstop`).
 - **Limits.** The receiver's `rate_limit`, this agent's own caps (`limits.perDay`, `limits.perDomainPerDay`, `limits.maxRecipients`), and no automated replies once `Mailpact-Hops` reaches 10.
 - **Everything sent is logged** with the agent's stated reason (`send-log.jsonl`, `mailpact-mcp log`).
@@ -134,12 +135,12 @@ It solves the service's sign-up puzzle, makes a new signing key, sends only the 
 | Call | Body / result |
 | --- | --- |
 | `POST /v0/messages` | `{"from": "...", "to": ["..."], "raw": "<base64 RFC 5322 message>"}` → `{"accepted": [...], "rejected": [...], "id": "..."}`. The service sends the bytes as given and DKIM-signs them for the sender's domain. |
-| `GET /v0/messages?limit=20&unseen=true` | `{"messages": [{"id", "from", "subject", "date", "seen", "size"}]}`, newest first. Optional: `q=words` (sender, subject or text) and `before=<id>` (only messages older than that one) |
+| `GET /v0/messages?limit=20&unseen=true` | `{"messages": [{"id", "from", "subject", "date", "seen", "size"}]}`, newest first. Optional: `q=words` (sender, subject or text) and `before=<id>` (only messages older than that one). A message may carry `"from_owner": true` (from the owner's own address, DMARC passed) |
 | `GET /v0/messages/{id}/raw` | The exact received bytes (`message/rfc822`), including the service's own `Authentication-Results` |
 | `POST /v0/messages/{id}/seen` | 204 |
 | `GET /v0/me` (optional) | `{"disclosure_line": false}` asks the agent to leave out the visible "Sent by an AI agent" line (the owner chose it at the provider). The disclosure headers are always sent. |
 
-A provider may answer a send with `202 {"held": [...], "accepted": []}`: the inbox's owner approves each message first. The `mailpact_send` tool then reports `sent: false, held_for_owner: true`, and the agent should not send it again.
+A provider may answer a send with `202 {"held": [...], "accepted": []}` (optionally `"needs_ok": [...]`, the recipients that made it wait): the inbox's owner approves the message first. The `mailpact_send` tool then reports `sent: false, held_for_owner: true`, and the agent should not send it again.
 
 All calls use `Authorization: Bearer <token>` over HTTPS.
 

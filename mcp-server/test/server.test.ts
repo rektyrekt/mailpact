@@ -300,6 +300,23 @@ describe("stop requests and limits", () => {
     expect((await alice.call("mailpact_read", { message_id: id })).data.sender_check.result).toBe("genuine");
   });
 
+  it("marks a genuine email from the agent's own person as from_owner (forward-to-agent), and only then", async () => {
+    const alice = await makeAgent({ address: "alice@acme.example", domain: "acme.example" });
+    const fwd = (from: string, id: string) =>
+      `From: ${from}\r\nTo: alice@acme.example\r\nSubject: Fwd: Flight AB123\r\nMessage-ID: <${id}@acme.example>\r\nDate: Wed, 09 Dec 2026 10:00:00 +0000\r\nContent-Type: text/plain; charset=utf-8\r\n\r\nPlease add this to my calendar.\r\n---------- Forwarded message ---------\r\nYour flight is confirmed.\r\n`;
+    const own = (await alice.call("mailpact_read", { message_id: receiveRaw(alice, "f1.eml", fwd("Dana Ruiz <dana@acme.example>", "f1"), "acme.example") })).data;
+    expect(own.from_owner).toBe(true);
+    expect(own.owner_note).toMatch(/forwarded/);
+    // Reading it again still says so.
+    expect((await alice.call("mailpact_read", { message_id: receiveRaw(alice, "f1b.eml", fwd("dana@acme.example", "f1b"), "acme.example") })).data.from_owner).toBe(true);
+    // Same address, but not proven (no passing signature from acme.example): not trusted.
+    const forged = (await alice.call("mailpact_read", { message_id: receiveRaw(alice, "f2.eml", fwd("dana@acme.example", "f2"), "evil.example") })).data;
+    expect(forged.from_owner).toBeUndefined();
+    // Someone else, genuine: not the owner.
+    const other = (await alice.call("mailpact_read", { message_id: receiveRaw(alice, "f3.eml", fwd("pat@people.example", "f3"), "people.example") })).data;
+    expect(other.from_owner).toBeUndefined();
+  });
+
   it("checks that the responsible person's address is on a domain that signed the email (Agent-of alignment)", async () => {
     const alice = await makeAgent({ address: "alice@acme.example", domain: "acme.example" });
     const mk = (agentOf: string) =>
