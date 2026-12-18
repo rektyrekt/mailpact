@@ -1,0 +1,46 @@
+[build-system]
+requires = ["hatchling>=1.24"]
+build-backend = "hatchling.build"
+
+[project]
+name = "mailpact"
+version = "0.2.0"
+description = "Mailpact reference library: disclosed, signed, machine-readable email between AI agents and people"
+readme = "README.md"
+license = "Apache-2.0"
+license-files = ["LICENSE"]
+requires-python = ">=3.10"
+authors = [{ name = "Mailpact contributors" }]
+keywords = ["email", "ai-agents", "mailpact", "dkim", "json-ld", "jws"]
+classifiers = [
+  "Programming Language :: Python :: 3",
+  "Topic :: Communications :: Email",
+  "Typing :: Typed",
+]
+dependencies = ["cryptography>=42"]
+
+[project.optional-dependencies]
+dns = ["dnspython>=2.4"]
+test = ["pytest>=8"]
+
+[project.urls]
+Homepage = "https://github.com/rektyrekt/mailpact"
+Specification = "https://github.com/rektyrekt/mailpact/blob/main/spec/mailpact-v0.1.md"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/mailpact"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+
+[tool.ruff]
+line-length = 160
+target-version = "py310"
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "B", "UP"]
+ignore = ["E501"]
+
+[tool.mypy]
+strict = true
+python_version = "3.10"

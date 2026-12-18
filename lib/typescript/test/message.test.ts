@@ -299,3 +299,12 @@ describe("Agent-of alignment", () => {
     });
   });
 });
+
+describe("List-Unsubscribe", () => {
+  it("takes an address or a mailto: URI and always writes a URI", async () => {
+    for (const mailto of ["stop@acme.example", "mailto:stop@acme.example?subject=stop"]) {
+      const m = parseMessage((await composeMessage({ ...base, listUnsubscribe: { mailto } })).raw);
+      expect(m.disclosure.listUnsubscribe).toMatch(/^<mailto:stop@acme\.example/);
+    }
+  });
+});

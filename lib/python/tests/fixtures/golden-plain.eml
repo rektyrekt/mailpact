@@ -1,0 +1,68 @@
+From: Acme Scheduler <scheduler@acme.example>
+To: calendar@globex.example, "Lee, Sam" <sam@globex.example>
+Cc: =?UTF-8?B?Wm/DqyDDhW5nc3Ryw7Zt?= <zoe@globex.example>
+Subject: =?UTF-8?B?Q2Fmw6kgbWVldGluZyDigJQgbmV4dCB3ZWVrPyBUaGlzIHN1Ympl?=
+ =?UTF-8?B?Y3QgaXMgbG9uZyBlbm91Z2ggdGhhdCBpdCBoYXMgdG8gYmUgc3Bs?=
+ =?UTF-8?B?aXQgaW50byBzZXZlcmFsIGVuY29kZWQgd29yZHM=?=
+Date: Fri, 18 Dec 2026 15:04:05 +0000
+Message-ID: <golden-plain@acme.example>
+In-Reply-To: <earlier@globex.example>
+References: <first@globex.example> <earlier@globex.example>
+Agent-of: Dana Lee <dana@acme.example>
+Agent-attribution: eyJwcmluY2lwYWwiOiJkYW5hQGFjbWUuZXhhbXBsZSIsIm1vZGVsIjoid
+ GVzdCIsIm5vdGUiOiJ4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4
+ eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh
+ 4eHh4eHh4eHh4eHh4eHh4eHh4eHgifQ==
+Mailpact-Version: 0.1
+Mailpact-Autonomy: human-reviewed
+Auto-Submitted: auto-generated
+AI-Processing-Preference: no-training
+List-Unsubscribe: <mailto:stop@acme.example>, <https://acme.example/stop>
+List-Unsubscribe-Post: List-Unsubscribe=One-Click
+X-Test: yes
+MIME-Version: 1.0
+Content-Type: multipart/mixed; boundary="mp-mix-1d2290571298ec17"
+
+--mp-mix-1d2290571298ec17
+Content-Type: multipart/alternative; boundary="mp-alt-1d2290571298ec17"
+
+--mp-alt-1d2290571298ec17
+Content-Type: text/plain; charset=utf-8
+Content-Transfer-Encoding: quoted-printable
+
+Hi Sam,
+Would Tuesday work? =C3=87a va?
+long line long line long line long line long line long line long line long =
+line long line long line long line long line long line long line long line =
+long line long line long line long line long line
+
+-- Sent by an AI agent on behalf of Dana Lee (dana@acme.example).
+   Reply STOP to stop messages from this agent.
+
+--mp-alt-1d2290571298ec17
+Content-Type: text/html; charset=utf-8
+
+<p>Hi Sam, would <b>Tuesday</b> work?</p>
+<p style="color:#666;font-size:small">Sent by an AI agent on behalf of Dana Lee (dana@acme.example).<br>Reply STOP to stop messages from this agent.</p>
+--mp-alt-1d2290571298ec17--
+
+--mp-mix-1d2290571298ec17
+Content-Type: text/plain; charset=utf-8
+Content-Disposition: attachment; filename="agenda.txt"
+Content-Transfer-Encoding: base64
+
+MS4gSGVsbG8KMi4gQnllCg==
+--mp-mix-1d2290571298ec17
+Content-Type: application/pdf
+Content-Disposition: attachment; filename="________ _______ _____ _______
+ ___ _____ ___ ________.pdf";
+ filename*0*=UTF-8''%D0%9F%D1%80%D0%BE%D1%82%D0%BE%D0%BA%D0%BE%D0%BB%20%D0%B2%D1;
+ filename*1*=%81%D1%82%D1%80%D0%B5%D1%87%D0%B8%20%D0%BE%D1%87%D0%B5%D0%BD;
+ filename*2*=%D1%8C%20%D0%B4%D0%BB%D0%B8%D0%BD%D0%BD%D0%BE%D0%B5%20%D0%B8;
+ filename*3*=%D0%BC%D1%8F%20%D1%84%D0%B0%D0%B9%D0%BB%D0%B0%20%D0%B4%D0%BB;
+ filename*4*=%D1%8F%20%D0%BF%D1%80%D0%BE%D0%B2%D0%B5%D1%80%D0%BA%D0%B8.pd;
+ filename*5*=f
+Content-Transfer-Encoding: base64
+
+JVBERi0xLjQgZmFrZQ==
+--mp-mix-1d2290571298ec17--

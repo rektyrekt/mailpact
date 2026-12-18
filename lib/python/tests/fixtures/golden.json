@@ -1,0 +1,180 @@
+{
+  "note": "Test-only keys, made fresh by lib/typescript/scripts/python-golden.mjs. Never use them for real mail.",
+  "cases": {
+    "plain": {
+      "from": "Acme Scheduler <scheduler@acme.example>",
+      "to": [
+        "calendar@globex.example",
+        {
+          "name": "Lee, Sam",
+          "address": "sam@globex.example"
+        }
+      ],
+      "cc": [
+        {
+          "name": "Zoë Ångström",
+          "address": "zoe@globex.example"
+        }
+      ],
+      "subject": "Café meeting — next week? This subject is long enough that it has to be split into several encoded words",
+      "agentOf": [
+        {
+          "name": "Dana Lee",
+          "address": "dana@acme.example"
+        }
+      ],
+      "agentAttribution": {
+        "principal": "dana@acme.example",
+        "model": "test",
+        "note": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+      },
+      "autonomy": "human-reviewed",
+      "text": "Hi Sam,\nWould Tuesday work? Ça va?\nlong line long line long line long line long line long line long line long line long line long line long line long line long line long line long line long line long line long line long line long line \n",
+      "html": "<p>Hi Sam, would <b>Tuesday</b> work?</p>",
+      "listUnsubscribe": {
+        "mailto": "stop@acme.example",
+        "https": "https://acme.example/stop",
+        "oneClick": true
+      },
+      "aiProcessingPreference": "no-training",
+      "attachments": [
+        {
+          "filename": "agenda.txt",
+          "contentType": "text/plain; charset=utf-8",
+          "content": "1. Hello\n2. Bye\n"
+        },
+        {
+          "filename": "Протокол встречи очень длинное имя файла для проверки.pdf",
+          "contentType": "application/pdf",
+          "content": "%PDF-1.4 fake"
+        }
+      ],
+      "date": "2026-12-18T15:04:05.000Z",
+      "messageId": "<golden-plain@acme.example>",
+      "inReplyTo": "<earlier@globex.example>",
+      "references": [
+        "<first@globex.example>",
+        "<earlier@globex.example>"
+      ],
+      "extraHeaders": [
+        [
+          "X-Test",
+          "yes"
+        ]
+      ]
+    },
+    "structured": {
+      "from": "scheduler@acme.example",
+      "to": [
+        "calendar@globex.example"
+      ],
+      "subject": "Meeting next week",
+      "agentOf": [
+        "dana@acme.example"
+      ],
+      "autonomy": "autonomous",
+      "text": "Would Tuesday at 10:00 or Wednesday at 14:00 work?",
+      "intent": {
+        "@context": "https://w3id.org/mailpact/ns/0.1",
+        "@type": "Intent",
+        "mailpact": "0.1",
+        "id": "urn:uuid:11111111-2222-4333-8444-555555555555",
+        "type": "schedule.propose",
+        "summary": "Réunion mardi 10:00 ou mercredi 14:00 ?",
+        "from": "scheduler@acme.example",
+        "to": [
+          "calendar@globex.example"
+        ],
+        "created": "2026-12-18T15:04:00Z",
+        "data": {
+          "slots": [
+            "2026-12-22T10:00:00Z",
+            "2026-12-23T14:00:00Z"
+          ],
+          "durationMinutes": 30,
+          "note": "émoji 🎉",
+          "nested": {
+            "ok": true,
+            "n": null
+          }
+        },
+        "in_reply_to": null,
+        "reply_types": [
+          "schedule.accept",
+          "schedule.decline"
+        ],
+        "requires": "none",
+        "expires": "2026-12-21T00:00:00Z"
+      },
+      "hops": 2,
+      "date": "2026-12-18T15:04:05.000Z",
+      "messageId": "<golden-structured@acme.example>"
+    }
+  },
+  "results": {
+    "plain": {
+      "dkimHeaders": [
+        "From",
+        "Agent-of",
+        "Agent-attribution",
+        "Mailpact-Version",
+        "Mailpact-Autonomy",
+        "To",
+        "Subject",
+        "Date",
+        "Message-ID",
+        "Auto-Submitted",
+        "In-Reply-To",
+        "References"
+      ],
+      "messageId": "<golden-plain@acme.example>"
+    },
+    "structured": {
+      "dkimHeaders": [
+        "From",
+        "Agent-of",
+        "Mailpact-Version",
+        "Mailpact-Autonomy",
+        "Mailpact-Hops",
+        "Mailpact-Signature",
+        "To",
+        "Subject",
+        "Date",
+        "Message-ID",
+        "Auto-Submitted"
+      ],
+      "messageId": "<golden-structured@acme.example>"
+    }
+  },
+  "edPrivateJwk": {
+    "crv": "Ed25519",
+    "d": "Li9HU1oHgLZaANsAk5qtM6W6Lperwu5G-e_v_erAIck",
+    "x": "CVBliP168J9mzVYhOEbBzVEjWTmi-r-vIDz7-mEHpDU",
+    "kty": "OKP",
+    "kid": "golden-ed",
+    "alg": "EdDSA",
+    "use": "sig"
+  },
+  "keys": {
+    "mailpact": "0.1",
+    "keys": [
+      {
+        "crv": "Ed25519",
+        "x": "CVBliP168J9mzVYhOEbBzVEjWTmi-r-vIDz7-mEHpDU",
+        "kty": "OKP",
+        "kid": "golden-ed",
+        "alg": "EdDSA",
+        "use": "sig"
+      },
+      {
+        "kty": "EC",
+        "x": "mWAyejxFWs6YMrgYqyw28YGebXvQojdRfx0ENnNvOAg",
+        "y": "QHGHXDcxfOLxv2-lYDa6Y_pBMRQ5gJo5kT9qd6qdFyA",
+        "crv": "P-256",
+        "kid": "golden-ec",
+        "alg": "ES256",
+        "use": "sig"
+      }
+    ]
+  }
+}
