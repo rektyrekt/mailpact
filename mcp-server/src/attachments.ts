@@ -72,15 +72,20 @@ const SECRET_FILES =
  * Why a file must not be attached, or undefined when it may be.
  * `privateDirs` are this server's own folders (its state and settings).
  */
-export function secretFileReason(path: string, privateDirs: string[]): string | undefined {
+/** Is `path` inside `dir` (or `dir` itself)? Both already resolved. */
+function inside(dir: string, path: string): boolean {
+  const rel = relative(dir, path);
+  return rel === "" || (!rel.startsWith("..") && !isAbsolute(rel));
+}
+
+export function secretFileReason(path: string, privateDirs: string[], allowedDirs: string[] = []): string | undefined {
   const parts = path.split(/[\\/]+/).map((p) => p.toLowerCase());
   if (parts.some((p) => SECRET_DIRS.has(p))) return "it is in a folder that holds keys or passwords";
   if (parts.some((p, i) => p === ".config" && ["gcloud", "gh", "op"].includes(parts[i + 1] ?? ""))) return "it is in a folder that holds keys or passwords";
   if (SECRET_FILES.test(basename(path))) return "it looks like a key, password or token file";
-  for (const d of privateDirs) {
-    const rel = relative(d, path);
-    if (rel === "" || (!rel.startsWith("..") && !isAbsolute(rel))) return "it belongs to this email tool's own settings";
-  }
+  // Files saved from received mail (mailpact_save_attachment) may be sent on, though they sit in our own folder.
+  if (allowedDirs.some((d) => inside(d, path) && path !== d)) return undefined;
+  for (const d of privateDirs) if (inside(d, path)) return "it belongs to this email tool's own settings";
   return undefined;
 }
 
@@ -97,11 +102,15 @@ function cleanContentType(t: string | undefined, filename: string): string {
 }
 
 /** Read and check the agent's attachments. Throws an Error whose message the agent can read. */
-export function resolveAttachments(inputs: AttachmentInput[], opts: { baseDir: string; privateDirs: string[]; maxBytes: number }): ResolvedAttachment[] {
+export function resolveAttachments(
+  inputs: AttachmentInput[],
+  opts: { baseDir: string; privateDirs: string[]; maxBytes: number; /** Folders inside privateDirs whose files may be attached. */ allowedDirs?: string[] },
+): ResolvedAttachment[] {
   if (inputs.length > MAX_ATTACHMENTS) throw new Error(`at most ${MAX_ATTACHMENTS} attachments on one email`);
   const out: ResolvedAttachment[] = [];
   let total = 0;
   const privateDirs = opts.privateDirs.map((d) => realOrSame(resolve(d)));
+  const allowedDirs = (opts.allowedDirs ?? []).map((d) => realOrSame(resolve(d)));
   for (const [i, a] of inputs.entries()) {
     const given = [a.path, a.text, a.base64].filter((v) => v !== undefined).length;
     if (given !== 1) throw new Error(`attachment ${i + 1}: give exactly one of path, text or base64`);
@@ -110,7 +119,7 @@ export function resolveAttachments(inputs: AttachmentInput[], opts: { baseDir: s
     let source: ResolvedAttachment["source"];
     if (a.path !== undefined) {
       const full = realOrSame(resolve(opts.baseDir, a.path));
-      const why = secretFileReason(full, privateDirs);
+      const why = secretFileReason(full, privateDirs, allowedDirs);
       if (why) throw new Error(`attachment ${i + 1}: ${a.path} can't be attached because ${why}`);
       let st;
       try {

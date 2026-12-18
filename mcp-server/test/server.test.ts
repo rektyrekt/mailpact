@@ -434,6 +434,10 @@ describe("attachments, formatting, search and waiting", () => {
     const saved = (await bob.call("mailpact_save_attachment", { message_id: id, index: 0 })).data;
     expect(readFileSync(saved.saved, "latin1")).toBe("%PDF-1.4 pretend");
     expect(saved.saved.startsWith(bob.dir)).toBe(true);
+    // A saved attachment can be sent on (it sits in the tool's own folder, which is otherwise off limits).
+    const onward = await bob.call("mailpact_send", { ...toPat, attachments: [{ path: saved.saved }] });
+    expect(onward.isError).toBe(false);
+    expect(onward.data.attachments.map((a: any) => a.filename)).toEqual(["agenda.pdf"]);
     const log = (await alice.call("mailpact_send_log")).data.entries;
     expect(log[0].attachments).toEqual(["agenda.pdf", "order.csv"]);
   });
@@ -444,7 +448,15 @@ describe("attachments, formatting, search and waiting", () => {
     writeFileSync(join(alice.dir, ".ssh", "notes.txt"), "x");
     writeFileSync(join(alice.dir, ".env"), "SECRET=1");
     writeFileSync(join(alice.dir, "server.pem"), "x");
-    for (const path of [join(alice.dir, ".ssh", "notes.txt"), join(alice.dir, ".env"), join(alice.dir, "server.pem"), join(alice.dir, ".mailpact-state", "x")]) {
+    mkdirSync(join(alice.dir, ".mailpact-state", "attachments", "m1", ".ssh"), { recursive: true });
+    writeFileSync(join(alice.dir, ".mailpact-state", "attachments", "m1", ".ssh", "id"), "x");
+    for (const path of [
+      join(alice.dir, ".ssh", "notes.txt"),
+      join(alice.dir, ".env"),
+      join(alice.dir, "server.pem"),
+      join(alice.dir, ".mailpact-state", "x"),
+      join(alice.dir, ".mailpact-state", "attachments", "m1", ".ssh", "id"),
+    ]) {
       const r = await alice.call("mailpact_send", { ...toPat, attachments: [{ path }] });
       expect(r.isError).toBe(true);
       expect(JSON.stringify(r.data)).toMatch(/can't be attached/);
