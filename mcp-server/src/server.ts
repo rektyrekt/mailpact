@@ -400,7 +400,7 @@ export function createMailpactServer(config: LoadedConfig, deps: ServerDeps): Mc
   function prepareAttachments(inputs: AttachmentInput[] | undefined): { files: PendingSend["attachments"] } | { error: ToolResult } {
     if (!inputs?.length) return { files: undefined };
     try {
-      return { files: resolveAttachments(inputs, { baseDir: config.baseDir, privateDirs: [config.stateDir], maxBytes: limits.maxAttachmentBytes }) };
+      return { files: resolveAttachments(inputs, { baseDir: config.baseDir, privateDirs: [config.stateDir], allowedDirs: [join(config.stateDir, "attachments")], maxBytes: limits.maxAttachmentBytes }) };
     } catch (e) {
       return { error: fail("Not sent.", { reasons: [(e as Error).message] }) };
     }
@@ -882,7 +882,16 @@ export function createMailpactServer(config: LoadedConfig, deps: ServerDeps): Mc
         if (items.length) return ok({ new_mail: true, messages: items, next: "Open each with mailpact_read." });
         const left = deadline - Date.now();
         if (left <= 0 || extra?.signal?.aborted) break;
-        await new Promise((r) => setTimeout(r, Math.min(interval, left)));
+        // Wake early if the app cancels the call, so a cancelled wait doesn't hold the server.
+        await new Promise<void>((r) => {
+          const t = setTimeout(done, Math.min(interval, left));
+          function done(): void {
+            clearTimeout(t);
+            extra?.signal?.removeEventListener("abort", done);
+            r();
+          }
+          extra?.signal?.addEventListener("abort", done, { once: true });
+        });
       }
       return ok({ new_mail: false, waited_seconds: timeout_seconds, next: "Nothing new yet. Call again to keep waiting, or come back later." });
     },
