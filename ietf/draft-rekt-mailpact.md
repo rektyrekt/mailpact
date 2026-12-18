@@ -347,7 +347,9 @@ Rules:
 
 * The Agent-of address MUST reach a human who can stop the agent. It MAY be an alias that forwards to that human.
 * The sender's DKIM signature {{RFC6376}} MUST cover Agent-of, Agent-attribution (when present) and every Mailpact-* header field.
-* As {{I-D.chuang-agent-attribution-header-fields}} requires, receivers that use the Agent-of identities check DMARC relaxed alignment {{RFC9989}} of those addresses with a passing DKIM signature domain. Senders therefore SHOULD use Agent-of addresses whose domain aligns with their DKIM signing domain, for example an alias on the sending domain that forwards to the principal (see {{open-issues}}).
+* Every Agent-of address MUST align, in the DMARC relaxed sense {{RFC9989}}, with the domain of a passing DKIM signature on the message. {{I-D.chuang-agent-attribution-header-fields}} has receivers check this before they use the address.
+* A sender whose principal's address is in another domain SHOULD name an alias in its own signing domain that delivers to the principal. A hosted agent mail service SHOULD form it from the agent's own address with the subaddress "+owner" (for example, "scheduler+owner@service.example"). Such an alias also keeps the principal's personal address out of the message.
+* Receivers MUST NOT treat an Agent-of address that does not align as identifying the principal. The message is still agent mail.
 * A human-readable disclosure line SHOULD also appear in the human body, because many mail clients hide header fields.
 * Receivers SHOULD honor an AI-Processing-Preference header field {{I-D.nault-email-ai-signal}} when deciding whether to store, summarize or train on a message.
 
@@ -665,7 +667,7 @@ No independent implementation exists yet.
 # Open Issues {#open-issues}
 {:numbered="false"}
 
-* Agent-of alignment. {{I-D.chuang-agent-attribution-header-fields}} revision -01 requires receivers to check DMARC alignment of Agent-of addresses with the DKIM signing domain. A hosted agent mail service usually signs with its own domain while the principal's address is elsewhere. Should Mailpact recommend an aligned forwarding alias, or define how a service vouches for a principal?
+* Agent-of alignment for hosted services is handled with an aligned "+owner" alias ({{disclosure}}). Should a service instead be able to vouch for a principal in another domain, for example with a signed Agent-attribution claim?
 * Does placing the intent inside multipart/alternative cause any major mail client to show it as an attachment?
 * JWS or a DKIM-style signature for the intent?
 * Should a policy be able to require "Mailpact-Autonomy: human-approved" for some addresses?

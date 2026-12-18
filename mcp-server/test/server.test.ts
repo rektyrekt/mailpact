@@ -298,6 +298,18 @@ describe("stop requests and limits", () => {
     expect((await alice.call("mailpact_read", { message_id: id })).data.sender_check.result).toBe("genuine");
   });
 
+  it("checks that the responsible person's address is on a domain that signed the email (Agent-of alignment)", async () => {
+    const alice = await makeAgent({ address: "alice@acme.example", domain: "acme.example" });
+    const mk = (agentOf: string) =>
+      `From: Bot <bot@people.example>\r\nTo: alice@acme.example\r\nSubject: Hi\r\nMessage-ID: <${agentOf}@people.example>\r\nDate: Wed, 09 Dec 2026 10:00:00 +0000\r\nAgent-of: ${agentOf}\r\nMailpact-Version: 0.1\r\nContent-Type: text/plain; charset=utf-8\r\n\r\nHello\r\n`;
+    const good = (await alice.call("mailpact_read", { message_id: receiveRaw(alice, "a.eml", mk("bot+owner@people.example"), "people.example") })).data;
+    expect(good.sender_check.acts_for_checked).toEqual(["bot+owner@people.example"]);
+    expect(good.sender_check.acts_for_unchecked).toBeUndefined();
+    const bad = (await alice.call("mailpact_read", { message_id: receiveRaw(alice, "b.eml", mk("someone@gmail.example"), "people.example") })).data;
+    expect(bad.sender_check.acts_for_checked).toEqual([]);
+    expect(bad.sender_check.acts_for_unchecked).toEqual(["someone@gmail.example"]);
+  });
+
   it("logs the Message-ID each recipient actually got when the provider replaces it", async () => {
     const alice = await makeAgent({ address: "alice@acme.example", domain: "acme.example", provider: { newIds: true } });
     const sent = await alice.call("mailpact_send", { to: ["dana@acme.example"], subject: "Hi", text: "Hello", reason: "test" });

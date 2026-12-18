@@ -29,6 +29,6 @@ CI builds it on every change (the "Internet-Draft" workflow), and the text and H
 2. **Make the `mailpact` repository public.** The draft links to it for code and examples.
 3. **Where to send it.** Recommended: as an individual draft, then announce it on the SML working group's mailing list, where agent email is already being discussed. It is marked "Experimental", which fits a first proposal.
 4. **Patents.** IETF rules (BCP 78 and 79) apply on submission. The project's [patent pledge](../PATENT-PLEDGE.md) can also be filed as an IETF IPR disclosure. A lawyer should look at the pledge first.
-5. **Open question to settle first:** the Agent-of draft (revision -01) now requires the Agent-of address to "align" with the domain that DKIM-signs the message. Mail from a hosted service (signed by the service's domain) that names a person's Gmail address would not align. The draft lists this under Open Issues.
+5. **Agent-of alignment (settled 18 Dec 2026):** the Agent-of draft (revision -01) requires the Agent-of address to "align" with the domain that DKIM-signs the message. Mailpact now says hosted services name an alias on their own domain, `agent+owner@service`, which delivers to the person. CarrierBots does this. The draft keeps one smaller open question: whether a service could vouch for a person on another domain instead.
 
 Submitting is done at <https://datatracker.ietf.org/submit/> by uploading the XML from `build/`.

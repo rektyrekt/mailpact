@@ -63,7 +63,7 @@ Three conformance levels let implementers start small:
 
 ## Layer 1: Disclosure and attribution
 
-Every message an agent sends MUST say that an agent sent it and name the responsible principal. Mailpact adopts the Agent-of and Agent-attribution header fields from [draft-chuang-agent-attribution-header-fields](https://www.ietf.org/ietf-ftp/internet-drafts/draft-chuang-agent-attribution-header-fields-00.html) unchanged, and adds four small fields of its own.
+Every message an agent sends MUST say that an agent sent it and name the responsible principal. Mailpact adopts the Agent-of and Agent-attribution header fields from [draft-chuang-agent-attribution-header-fields](https://www.ietf.org/ietf-ftp/internet-drafts/draft-chuang-agent-attribution-header-fields-01.html) unchanged, and adds four small fields of its own.
 
 | Header | Required | Source | Purpose |
 | --- | --- | --- | --- |
@@ -88,8 +88,11 @@ Auto-Submitted: auto-generated
 
 Rules:
 
-- The Agent-of address MUST reach a human who can stop the agent.
+- The Agent-of address MUST reach a human who can stop the agent. It MAY be an alias or list that delivers to that human.
 - The sender's DKIM signature MUST cover Agent-of, Agent-attribution (when present) and every Mailpact-\* header field. The Chuang draft requires this, because an unsigned disclosure header can be forged or stripped in transit.
+- Every Agent-of address MUST align (DMARC relaxed alignment, [RFC 9989](https://www.rfc-editor.org/rfc/rfc9989)) with the domain of a DKIM signature on the message. Since revision -01, the Chuang draft has receivers check this, so an address that doesn't align is only a claim.
+- A sender whose principal's address is on another domain SHOULD name an alias on its own signing domain that delivers to the principal. This is the usual case for a hosted agent mail service whose customers use, say, a Gmail address. Hosted services SHOULD use the agent's own address with the subaddress `+owner`, for example `scheduler+owner@service.example`. The alias also keeps the principal's personal address out of every message.
+- Receivers MUST NOT treat an Agent-of address that doesn't align as identifying the principal. The message still counts as agent mail.
 - A human-readable disclosure line SHOULD also appear at the top or bottom of the human body, because many mail clients hide headers.
 - If the IETF changes the Chuang draft's field names, Mailpact follows the IETF version.
 - Receivers SHOULD honor the AI-Processing-Preference header from [draft-nault-email-ai-signal](https://datatracker.ietf.org/doc/html/draft-nault-email-ai-signal-00) when deciding whether to store, summarize or train on a message.
@@ -318,7 +321,7 @@ Mailpact sits closest to the IETF structured-email (SML) drafts and to Lark's AA
 
 | Work | What it does | How Mailpact relates |
 | --- | --- | --- |
-| [draft-chuang-agent-attribution-header-fields](https://www.ietf.org/ietf-ftp/internet-drafts/draft-chuang-agent-attribution-header-fields-00.html) | Agent-of and Agent-attribution headers naming the responsible human; both must be DKIM-signed | Used unchanged in Layer 1 |
+| [draft-chuang-agent-attribution-header-fields](https://www.ietf.org/ietf-ftp/internet-drafts/draft-chuang-agent-attribution-header-fields-01.html) | Agent-of and Agent-attribution headers naming the responsible human; both must be DKIM-signed, and since -01 Agent-of addresses must align with a passing DKIM domain | Used unchanged in Layer 1; Mailpact adds the `+owner` alias convention for hosted services |
 | [draft-nault-email-ai-signal](https://datatracker.ietf.org/doc/html/draft-nault-email-ai-signal-00) | AI-Processing-Preference header: the sender's wishes about AI summarizing, memory and training | Optional header in Layer 1; receivers honor it |
 | [draft-ietf-sml-structured-email](https://datatracker.ietf.org/doc/draft-ietf-sml-structured-email/) | IETF working-group draft: a JSON-LD (schema.org) part beside the human body, marked Content-Purpose: Machine-readable | Followed in Layer 2: same placement, marker and JSON-LD format, with a small Mailpact vocabulary that reuses schema.org terms |
 | [draft-ietf-sml-trust](https://datatracker.ietf.org/doc/draft-ietf-sml-trust/02/) | When mail clients may trust and act on structured data; DKIM or JWS signing | Layer 4 signing fits it |
@@ -342,7 +345,7 @@ Mailpact sits closest to the IETF structured-email (SML) drafts and to Lark's AA
 
 ## Sources
 
-- [draft-chuang-agent-attribution-header-fields-00](https://www.ietf.org/ietf-ftp/internet-drafts/draft-chuang-agent-attribution-header-fields-00.html) (June 2026)
+- [draft-chuang-agent-attribution-header-fields-01](https://www.ietf.org/ietf-ftp/internet-drafts/draft-chuang-agent-attribution-header-fields-01.html) (November 2026)
 - [draft-nault-email-ai-signal-00](https://datatracker.ietf.org/doc/html/draft-nault-email-ai-signal-00) (October 2026)
 - [draft-jovancevic-saip](https://datatracker.ietf.org/doc/draft-jovancevic-saip/02/) (April 2026)
 - [draft-drake-email-hardware-attestation](https://datatracker.ietf.org/doc/draft-drake-email-hardware-attestation/) (April 2026)
