@@ -2,7 +2,7 @@
 
 An [MCP](https://modelcontextprotocol.io) server that lets any MCP-capable AI agent (Claude, or any other client) send, read and verify [Mailpact](../spec/mailpact-v0.1.md) email: ordinary email with AI disclosure, a human-readable body, and an optional signed machine-readable intent.
 
-It works with **any inbox**: an ordinary SMTP + IMAP account, a mail provider's HTTP API, or a folder of `.eml` files. The address can be **anything on any domain you control** (`support@`, `scheduler@`, `anything@your-domain`). Built on the [reference library](../lib/typescript/). Status: **v0.1 draft**, not yet published to npm. Apache-2.0.
+It works with **any inbox**: an ordinary SMTP + IMAP account, a mail provider's HTTP API, or a folder of `.eml` files. The address can be **anything on any domain you control** (`support@`, `scheduler@`, `anything@your-domain`). Built on the [reference library](../lib/typescript/). Status: **v0.1 draft**, published on JSR and the MCP Registry (not on npm). Apache-2.0.
 
 ## Tools
 
@@ -40,7 +40,7 @@ These hold whatever the agent asks for:
 
 ## Try it first: the offline demo
 
-`mailpact-mcp demo` shows two agents emailing each other, with real signatures and real checks, entirely on your computer (no account, no network): a proposal acted on, a signed answer, a replay refused, a changed copy refused, a payment held for a person, and a forged STOP sent to a person instead of obeyed. From a checkout: `(cd lib/typescript && npm ci && npm run build) && cd mcp-server && npm ci && npm run demo`. Once version 0.3.0 is published on JSR: `deno run -A jsr:@mailpact/mcp/cli demo`.
+`mailpact-mcp demo` shows two agents emailing each other, with real signatures and real checks, entirely on your computer (no account, no network): a proposal acted on, a signed answer, a replay refused, a changed copy refused, a payment held for a person, and a forged STOP sent to a person instead of obeyed. From a checkout: `(cd lib/typescript && npm ci && npm run build) && cd mcp-server && npm ci && npm run demo`. With Deno, straight from JSR: `deno run -A jsr:@mailpact/mcp/cli demo`.
 
 ## Install
 
@@ -175,6 +175,6 @@ npm run build
 
 The tests run two agents (`alice@acme.example`, `bob@globex.example`) against each other through folder mailboxes, with fake DNS and HTTPS, and play the receiving mail server's DKIM verdict.
 
-## MCP Registry listing (prepared, not yet published)
+## MCP Registry listing
 
-`server.json` is the listing for the official [MCP Registry](https://registry.modelcontextprotocol.io), as `io.github.rektyrekt/mailpact`. The registry doesn't take JSR packages, so the listing points to an MCP Bundle (`.mcpb`, which Claude Desktop can also install with a double-click) attached to a GitHub release. `npm run build:mcpb` builds the bundle and a filled-in `server.json` into `dist-mcpb/`. The manual workflow "Publish to MCP Registry" checks both (`check`) or makes the release and submits the listing (`publish`).
+`server.json` is the listing for the official [MCP Registry](https://registry.modelcontextprotocol.io), as `io.github.rektyrekt/mailpact`. The registry doesn't take JSR packages, so the listing points to an MCP Bundle (`.mcpb`, which Claude Desktop can also install with a double-click) attached to a GitHub release. `npm run build:mcpb` builds the bundle and a filled-in `server.json` into `dist-mcpb/`. It is live as version 0.3.0 (GitHub release `mcp-v0.3.0`). The manual workflow "Publish to MCP Registry" checks both (`check`) or makes the release and submits the listing (`publish`).
