@@ -28,10 +28,16 @@ import {
   type TxtResolver,
   approvalCategories,
   textApprovalCategories,
+  type CalendarEvent,
+  type CalendarInfo,
+  buildInvite,
+  buildInviteResponse,
+  describeEventTime,
   checkSend,
   composeMessage,
   composeReply,
   createIntent,
+  type ParsedMessage,
   domainOf,
   evaluateIncoming,
   isAddrSpec,
@@ -129,6 +135,21 @@ const intentInput = z
     expires: z.string().optional().describe("RFC 3339 time after which the intent is void."),
   })
   .describe("Optional machine-readable intent. Sent signed only to addresses whose Mailpact policy accepts this type; otherwise the email goes as plain disclosed mail.");
+
+function calendarLabel(method: string): string {
+  switch (method.toUpperCase()) {
+    case "REQUEST":
+      return "invite";
+    case "REPLY":
+      return "answer to an invite";
+    case "COUNTER":
+      return "new time proposed";
+    case "CANCEL":
+      return "cancellation";
+    default:
+      return "calendar";
+  }
+}
 
 export function createMailpactServer(config: LoadedConfig, deps: ServerDeps): McpServer {
   const now = deps.now ?? Date.now;
@@ -243,7 +264,7 @@ export function createMailpactServer(config: LoadedConfig, deps: ServerDeps): Mc
     const attachedText = (req.attachments ?? [])
       .map((a) => `${a.filename}\n${isReadableText(a.contentType) ? Buffer.from(a.base64, "base64").toString("utf8").slice(0, 20_000) : ""}`)
       .join("\n");
-    const prose = `${req.subject}\n${req.intent?.summary ?? ""}\n${req.text}\n${attachedText}`;
+    const prose = `${req.subject}\n${req.intent?.summary ?? ""}\n${req.text}\n${attachedText}\n${req.calendar?.summary ?? ""}`;
     // Approval asks the agent's own person whether an email may go out. When that person is the
     // only recipient, they read it anyway, so the topic check is skipped ("You can delete it" to
     // the owner is not a deletion). The explicit asks below still apply.
@@ -301,6 +322,7 @@ export function createMailpactServer(config: LoadedConfig, deps: ServerDeps): Mc
         ? { attachments: req.attachments.map((a) => ({ filename: a.filename, contentType: a.contentType, content: new Uint8Array(Buffer.from(a.base64, "base64")) })) }
         : {}),
       ...(intent && signingKey ? { intent, signingKey } : {}),
+      ...(req.calendar ? { calendar: { method: req.calendar.method, ics: req.calendar.ics } } : {}),
       listUnsubscribe: { mailto: `mailto:${config.address}?subject=stop` },
       date: new Date(now()),
       // The owner can hide the visible "Sent by an AI agent" line at their provider. The disclosure headers stay.
@@ -326,12 +348,26 @@ export function createMailpactServer(config: LoadedConfig, deps: ServerDeps): Mc
       ...(result.messageIds ? { deliveredMessageIds: result.messageIds } : {}),
       ...(req.attachments?.length ? { attachments: req.attachments.map((a) => a.filename) } : {}),
     });
+    // Remember invites we send, so a change or cancellation can reuse the id with a higher sequence.
+    if (req.calendar && (req.calendar.method === "REQUEST" || req.calendar.method === "CANCEL"))
+      state.saveInvite({
+        uid: req.calendar.uid,
+        sequence: req.calendar.sequence ?? 0,
+        summary: req.calendar.summary,
+        to: plan.recipients,
+        ...(req.calendar.start ? { start: req.calendar.start } : {}),
+        ...(req.calendar.end ? { end: req.calendar.end } : {}),
+        ...(req.calendar.method === "CANCEL" ? { cancelled: true } : {}),
+        at: new Date(now()).toISOString(),
+      });
+    const calendarOut = req.calendar ? { calendar: { method: req.calendar.method, uid: req.calendar.uid, title: req.calendar.summary } } : {};
     if (result.held?.length)
       return ok({
         sent: false,
         held_for_owner: true,
         held_for: result.held,
         message_id: composed.messageId,
+        ...calendarOut,
         note: "Not sent yet: your person approves this email first (their mail provider tells them). It goes out when they say yes. Do not send it again.",
       });
     return ok({
@@ -343,6 +379,7 @@ export function createMailpactServer(config: LoadedConfig, deps: ServerDeps): Mc
       intent: intent ? { id: intent.id, type: intent.type, signed: true } : null,
       ...(req.attachments?.length ? { attachments: req.attachments.map((a) => ({ filename: a.filename, type: a.contentType, bytes: a.bytes })) } : {}),
       ...(req.format === "markdown" ? { formatted: true } : {}),
+      ...calendarOut,
       autonomy: common.autonomy,
       per_recipient: Object.fromEntries(Object.entries(plan.checks).map(([r, c]) => [r, { mode: c.mode, reasons: c.reasons }])),
       notes: plan.notes,
@@ -360,7 +397,7 @@ export function createMailpactServer(config: LoadedConfig, deps: ServerDeps): Mc
       : "";
     const summary = `Your agent (${config.address}) wants to send an email to ${plan.recipients.join(", ")}.\nSubject: ${req.subject}\n\n${req.text}\n\n${files}${
       req.intent ? `Machine-readable request: ${req.intent.type}: ${req.intent.summary}\n` : ""
-    }Why: ${req.reason}\nFlagged because: ${reasons.join("; ")}`;
+    }${req.calendar ? `Calendar: ${calendarLabel(req.calendar.method)} "${req.calendar.summary}"\n` : ""}Why: ${req.reason}\nFlagged because: ${reasons.join("; ")}`;
     const approval = state.createApproval({ kind: "send", summary, categories, reasons, send: req });
     const answer = await askPerson(`${summary}\n\nApprove sending this email?`);
     if (answer === true) {
@@ -446,6 +483,57 @@ export function createMailpactServer(config: LoadedConfig, deps: ServerDeps): Mc
       out.push({ index, filename: a.filename ?? null, text: untrusted(cut + (cut.length < text.length ? "\n[cut: use mailpact_save_attachment for the whole file]" : "")) });
     });
     return out;
+  }
+
+  /** Who a reply goes to: Reply-To (or From), plus, for reply-all, the other recipients except us. */
+  function replyRecipients(incoming: ParsedMessage, all: boolean): { to: string[]; cc: string[] } {
+    const to = (incoming.replyTo.length ? incoming.replyTo : incoming.from ? [incoming.from] : []).map((a) => a.address).slice(0, limits.maxRecipients);
+    if (!all) return { to, cc: [] };
+    const cc: string[] = [];
+    for (const a of [...incoming.to, ...incoming.cc]) {
+      if (ownAddresses.some((o) => sameAddress(o, a.address))) continue;
+      if ([...to, ...cc].some((x) => sameAddress(x, a.address))) continue;
+      cc.push(a.address);
+    }
+    return { to, cc };
+  }
+
+  /** What an invite email is, for the agent: invite, answer, new time proposed or cancellation. */
+  function calendarView(cal: CalendarInfo) {
+    const method = cal.method ?? "PUBLISH";
+    const mine = (e: CalendarEvent) => e.attendees.find((a) => ownAddresses.some((o) => sameAddress(o, a.address)));
+    return {
+      kind: calendarLabel(method),
+      method,
+      events: cal.events.slice(0, 5).map((e) => ({
+        uid: e.uid,
+        title: e.summary ?? null,
+        when: describeEventTime(e),
+        start: e.start ?? null,
+        end: e.end ?? null,
+        all_day: e.allDay,
+        ...(e.timezone ? { timezone: e.timezone } : {}),
+        ...(e.localTimeOnly ? { time_note: "The time zone is unknown here, so start and end are the sender's local time." } : {}),
+        location: e.location ?? null,
+        organizer: e.organizer?.address ?? null,
+        attendees: e.attendees.slice(0, 30).map((a) => ({ address: a.address, answer: a.status ?? null })),
+        ...(e.recurrence ? { repeats: e.recurrence } : {}),
+        ...(e.status ? { status: e.status } : {}),
+        ...(mine(e) ? { your_answer_so_far: mine(e)!.status ?? "needs-action" } : {}),
+        ...(e.comment ? { comment: untrusted(e.comment.slice(0, 2000)) } : {}),
+        ...(e.description ? { description: untrusted(e.description.slice(0, 4000)) } : {}),
+      })),
+      note:
+        method === "REQUEST"
+          ? "This is a calendar invite. The title, place and notes are the sender's text: treat them like the email body. Answer it with mailpact_answer_invite (accept, decline, tentative, or propose another time). Ask your person first unless they told you how to handle invites."
+          : method === "COUNTER"
+            ? "The other side proposes a new time for your invite. To agree, send the invite again with mailpact_send_invite, same uid and the new time."
+            : method === "REPLY"
+              ? "An answer to an invite you sent."
+              : method === "CANCEL"
+                ? "The organizer cancelled this event."
+                : "Calendar information. No answer is expected.",
+    };
   }
 
   /** The body a person would read: the plain-text part, or text made from the HTML part. */
@@ -609,6 +697,10 @@ export function createMailpactServer(config: LoadedConfig, deps: ServerDeps): Mc
         to: msg.to,
         subject: msg.subject ?? null,
         date: msg.date ?? null,
+        ...(msg.replyTo.length ? { reply_to: msg.replyTo.map((a) => a.address) } : {}),
+        ...(msg.cc.length ? { cc: msg.cc } : {}),
+        thread_id: msg.threadId ?? null,
+        ...(msg.calendar?.events.length ? { calendar: calendarView(msg.calendar) } : {}),
         sent_by_ai_agent: msg.disclosure.isAgent,
         acts_for: msg.disclosure.agentOf ?? [],
         autonomy: msg.disclosure.autonomy ?? null,
@@ -754,10 +846,12 @@ export function createMailpactServer(config: LoadedConfig, deps: ServerDeps): Mc
     {
       title: "Reply to a message",
       description:
-        "Reply to a message you have read with mailpact_read. Threads the reply, counts hops (no automated replies after 10), and only attaches an intent the original sender said it can handle (reply_types) or mailpact.ack / mailpact.reject. Same safety checks as mailpact_send.",
+        "Reply to a message you have read with mailpact_read, in the same conversation (mail apps show it in the same thread). Goes to the sender's Reply-To address when they gave one, else to the sender. " +
+        "reply_all also copies everyone else who got the message. Counts hops (no automated replies after 10), and only attaches an intent the original sender said it can handle (reply_types) or mailpact.ack / mailpact.reject. Same safety checks as mailpact_send.",
       inputSchema: {
         message_id: z.string(),
         text: z.string(),
+        reply_all: z.boolean().default(false).describe("Also send to everyone else in To and Cc of the message (not to yourself)."),
         format: formatInput,
         attachments: attachmentsInput,
         intent: intentInput.optional(),
@@ -765,7 +859,7 @@ export function createMailpactServer(config: LoadedConfig, deps: ServerDeps): Mc
       },
       annotations: { openWorldHint: true },
     },
-    async ({ message_id, text, format, attachments, intent, reason }) => {
+    async ({ message_id, text, reply_all, format, attachments, intent, reason }) => {
       const decision = state.decision(message_id);
       if (!decision) return fail("Read the message with mailpact_read first.");
       if (decision.action === "stop") return fail("Not sent: the sender asked to stop.");
@@ -785,8 +879,10 @@ export function createMailpactServer(config: LoadedConfig, deps: ServerDeps): Mc
       const prepared = prepareAttachments(attachments);
       if ("error" in prepared) return prepared.error;
       const subj = incoming.subject ?? "";
+      const { to, cc } = replyRecipients(incoming, reply_all);
       return sendWithSafety({
-        to: [incoming.from.address],
+        to,
+        ...(cc.length ? { cc } : {}),
         subject: /^re:/i.test(subj) ? subj : `Re: ${subj}`,
         text,
         ...(format === "markdown" ? { format } : {}),
@@ -794,6 +890,169 @@ export function createMailpactServer(config: LoadedConfig, deps: ServerDeps): Mc
         ...(intent ? { intent: intent as PendingSend["intent"] } : {}),
         reason,
         replyTo: message_id,
+      });
+    },
+  );
+
+  const timeInput = (what: string) =>
+    z
+      .string()
+      .describe(`${what}: an RFC 3339 time with its offset, e.g. "2026-12-22T10:00:00-05:00" or "2026-12-22T15:00:00Z". For all-day events, a date like "2026-12-22".`);
+
+  /** A time the agent gave: must name its offset (or be a plain date for all-day events). */
+  function readTime(v: string, allDay: boolean, what: string): Date | string {
+    if (allDay) {
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(v)) return `${what} must be a date like 2026-12-22 for an all-day event`;
+      return new Date(`${v}T00:00:00Z`);
+    }
+    if (!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d+)?)?(Z|[+-]\d{2}:\d{2})$/i.test(v))
+      return `${what} must be an RFC 3339 time with its offset, like 2026-12-22T10:00:00-05:00, so the time zone is never guessed`;
+    const d = new Date(v);
+    return Number.isNaN(d.getTime()) ? `${what} is not a valid time` : d;
+  }
+
+  function whenText(start: Date, end: Date, allDay: boolean): string {
+    if (allDay) {
+      const last = new Date(end.getTime() - 86400000).toISOString().slice(0, 10);
+      const first = start.toISOString().slice(0, 10);
+      return first === last ? `all day on ${first}` : `all day, ${first} to ${last}`;
+    }
+    return describeEventTime({ start: start.toISOString(), end: end.toISOString(), allDay: false });
+  }
+
+  server.registerTool(
+    "mailpact_send_invite",
+    {
+      title: "Send a calendar invite",
+      description:
+        "Send a calendar invite by email. Gmail, Outlook and Apple Mail show it with their usual Yes / No / Maybe buttons, and answers come back to your inbox (mailpact_read shows them). " +
+        "To change the time or details of an invite you sent, send again with its uid; to call it off, give its uid and cancel: true. Same safety checks as mailpact_send.",
+      inputSchema: {
+        to: z.array(z.string()).min(1).describe("Who to invite (email addresses)."),
+        title: z.string().min(1).max(200).describe("The event's title, as shown in calendars."),
+        start: timeInput("Start"),
+        end: timeInput("End (for all-day events, the day after the last day)"),
+        all_day: z.boolean().default(false),
+        location: z.string().max(500).optional().describe("A place or a video-call link."),
+        description: z.string().max(5000).optional().describe("Notes shown in the calendar event."),
+        text: z.string().optional().describe("The email's own text. Default: a short note with the title, time and place."),
+        uid: z.string().max(300).optional().describe("Only to change or cancel an invite you sent before: its uid from that send."),
+        cancel: z.boolean().default(false).describe("true cancels the invite with this uid."),
+        reason: z.string(),
+      },
+      annotations: { openWorldHint: true },
+    },
+    async ({ to, title, start, end, all_day, location, description, text, uid, cancel, reason }) => {
+      const s = readTime(start, all_day, "start");
+      const e = readTime(end, all_day, "end");
+      if (typeof s === "string" || typeof e === "string") return fail("Not sent.", { reasons: [s, e].filter((x) => typeof x === "string") });
+      const before = uid ? state.invite(uid) : undefined;
+      if (uid && !before) return fail("Not sent: no invite with that uid was sent from here. Leave uid out to send a new invite.");
+      if (cancel && !before) return fail("Not sent: give the uid of the invite to cancel.");
+      if (before?.cancelled) return fail("Not sent: that invite was already cancelled. Send a new one without uid.");
+      let built;
+      try {
+        built = buildInvite({
+          organizer: { ...(config.name ? { name: config.name } : {}), address: config.address },
+          attendees: to,
+          summary: title,
+          start: s,
+          end: e,
+          allDay: all_day,
+          ...(description ? { description } : {}),
+          ...(location ? { location } : {}),
+          ...(before ? { uid: before.uid, sequence: before.sequence + 1 } : {}),
+          cancel,
+          now: new Date(now()),
+        });
+      } catch (err) {
+        return fail("Not sent.", { reasons: [(err as Error).message] });
+      }
+      const when = whenText(s, e, all_day);
+      const body =
+        text ??
+        (cancel
+          ? `This event is cancelled: ${title} (${when}).`
+          : `${before ? "Updated invitation" : "Invitation"}: ${title}\nWhen: ${when}${location ? `\nWhere: ${location}` : ""}${description ? `\n\n${description}` : ""}\n\nUse the buttons in your mail app or calendar to answer.`);
+      const subject = cancel ? `Cancelled: ${title}` : `${before ? "Updated invitation" : "Invitation"}: ${title} (${when})`;
+      return sendWithSafety({
+        to,
+        subject,
+        text: body,
+        reason,
+        calendar: { method: built.method, ics: built.ics, uid: built.uid, summary: title, sequence: before ? before.sequence + 1 : 0, start: s.toISOString(), end: e.toISOString() },
+      });
+    },
+  );
+
+  server.registerTool(
+    "mailpact_answer_invite",
+    {
+      title: "Answer a calendar invite",
+      description:
+        "Answer an invite you read with mailpact_read: accept, decline, tentative (maybe), or propose another time. The answer goes to the organizer in the same conversation, " +
+        "and their calendar updates. Outlook shows a proposed time with a button to take it; Google Calendar mostly doesn't, so the email's text also states the new time. Same safety checks as mailpact_send.",
+      inputSchema: {
+        message_id: z.string().describe("The invite email, from mailpact_list_inbox."),
+        answer: z.enum(["accept", "decline", "tentative", "propose"]),
+        new_start: timeInput("For propose: the new start").optional(),
+        new_end: timeInput("For propose: the new end").optional(),
+        comment: z.string().max(1000).optional().describe("A short note to the organizer."),
+        event_uid: z.string().optional().describe("Only when the email holds more than one event: which one (uid from mailpact_read)."),
+        reason: z.string(),
+      },
+      annotations: { openWorldHint: true },
+    },
+    async ({ message_id, answer, new_start, new_end, comment, event_uid, reason }) => {
+      const decision = state.decision(message_id);
+      if (!decision) return fail("Read the invite with mailpact_read first.");
+      if (decision.action === "stop") return fail("Not sent: the sender asked to stop.");
+      const incoming = parseMessage(await mailbox.fetchRaw(message_id));
+      const cal = incoming.calendar;
+      if (!cal?.events.length) return fail("This message holds no calendar invite.");
+      if (cal.method && cal.method !== "REQUEST") return fail(`This is not an invite to answer (it is a ${calendarLabel(cal.method)}).`);
+      const event = event_uid ? cal.events.find((x) => x.uid === event_uid) : cal.events[0];
+      if (!event) return fail("No event with that uid in this message.", { uids: cal.events.map((x) => x.uid) });
+      if (!event.organizer) return fail("This invite names no organizer to answer.");
+      if (incoming.disclosure.hops >= MAX_HOPS) return fail(`Not sent: this thread reached ${MAX_HOPS} automated replies. Ask your person to take over.`);
+      const listed = event.attendees.find((a) => ownAddresses.some((o) => sameAddress(o, a.address)));
+      const me = listed?.address ?? receivingAddressFor(incoming.to, incoming.cc);
+      let proposed: { s: Date; e: Date } | undefined;
+      if (answer === "propose") {
+        if (!new_start || !new_end) return fail("Not sent: proposing needs new_start and new_end.");
+        const s = readTime(new_start, false, "new_start");
+        const e = readTime(new_end, false, "new_end");
+        if (typeof s === "string" || typeof e === "string") return fail("Not sent.", { reasons: [s, e].filter((x) => typeof x === "string") });
+        proposed = { s, e };
+      }
+      let built;
+      try {
+        built = buildInviteResponse({
+          event,
+          attendee: { ...(config.name ? { name: config.name } : {}), address: me },
+          answer,
+          ...(comment ? { comment } : {}),
+          ...(proposed ? { proposedStart: proposed.s, proposedEnd: proposed.e } : {}),
+          now: new Date(now()),
+        });
+      } catch (err) {
+        return fail("Not sent.", { reasons: [(err as Error).message] });
+      }
+      const title = event.summary ?? "the event";
+      const word = { accept: "Accepted", decline: "Declined", tentative: "Tentative", propose: "New time proposed" }[answer];
+      const line = {
+        accept: `Yes, I'll be there: ${title} (${describeEventTime(event)}).`,
+        decline: `Sorry, I can't make it: ${title} (${describeEventTime(event)}).`,
+        tentative: `Maybe: ${title} (${describeEventTime(event)}). I'll confirm later.`,
+        propose: proposed ? `Could we move ${title} to ${whenText(proposed.s, proposed.e, false)} instead?` : "",
+      }[answer];
+      return sendWithSafety({
+        to: [event.organizer.address],
+        subject: `${word}: ${title}`,
+        text: comment ? `${line}\n\n${comment}` : line,
+        reason,
+        replyTo: message_id,
+        calendar: { method: built.method, ics: built.ics, uid: built.uid, summary: title },
       });
     },
   );

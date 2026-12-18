@@ -32,6 +32,7 @@ import {
   toBinaryString,
   walkParts,
 } from "./mime.js";
+import { type CalendarInfo, parseCalendar } from "./calendar.js";
 import { type KeyResolver, type MailpactKeysFile, type SignatureResult, type SigningKey, signIntent, verifyIntentSignature } from "./signature.js";
 
 export interface Attachment {
@@ -74,6 +75,12 @@ export interface ComposeOptions {
   /** List-Unsubscribe targets: mailto is an address or a mailto: URI; oneClick adds List-Unsubscribe-Post (RFC 8058). */
   listUnsubscribe?: { mailto?: string; https?: string; oneClick?: boolean };
   attachments?: Attachment[];
+  /**
+   * A calendar invite or answer (from buildInvite / buildInviteResponse). It is added
+   * as a text/calendar part next to the text, which makes mail apps show their
+   * invite buttons, and as an invite.ics attachment for apps that look there.
+   */
+  calendar?: { method: string; ics: string };
   date?: Date;
   messageId?: string;
   inReplyTo?: string;
@@ -242,6 +249,11 @@ export async function composeMessage(opts: ComposeOptions): Promise<ComposedMess
     const html = line ? `${opts.html}\n<p style="color:#666;font-size:small">${escapeHtml(line.replace(/^--\s*/, "")).replace(/\n\s*/g, "<br>")}</p>` : opts.html;
     alternatives.push(textPart("text/html", html));
   }
+  if (opts.calendar) {
+    if (!/^[A-Z-]+$/.test(opts.calendar.method)) throw new Error("calendar.method must be an iTIP method such as REQUEST or REPLY");
+    if (!new RegExp(`^METHOD:${opts.calendar.method}\\r?$`, "m").test(opts.calendar.ics)) throw new Error("calendar.method must match the METHOD line of calendar.ics");
+    alternatives.push(textPart(`text/calendar; method=${opts.calendar.method}`, opts.calendar.ics));
+  }
   if (intentBytes) {
     // base64 keeps the signed bytes exact through any relay that rewrites line endings.
     alternatives.push({
@@ -260,9 +272,14 @@ export async function composeMessage(opts: ComposeOptions): Promise<ComposedMess
     const b = newBoundary("alt", messageId);
     body = { headers: [["Content-Type", `multipart/alternative; boundary="${b}"`]], children: alternatives, boundary: b };
   }
-  if (opts.attachments?.length) {
+  const files: Attachment[] = [...(opts.attachments ?? [])];
+  if (opts.calendar) {
+    const name = opts.calendar.method === "REQUEST" ? "invite.ics" : `${opts.calendar.method.toLowerCase()}.ics`;
+    files.push({ filename: name, contentType: `application/ics; name="${name}"`, content: opts.calendar.ics });
+  }
+  if (files.length) {
     const b = newBoundary("mix", messageId);
-    const atts: OutPart[] = opts.attachments.map((a) => {
+    const atts: OutPart[] = files.map((a) => {
       const bytes = typeof a.content === "string" ? new TextEncoder().encode(a.content) : a.content;
       const disp = a.disposition ?? "attachment";
       if (/[\r\n]/.test(a.contentType)) throw new Error("attachment contentType must be one line");
@@ -305,6 +322,12 @@ export interface ParsedMessage {
   messageId?: string;
   inReplyTo?: string;
   references: string[];
+  /** Reply-To addresses, when the sender asked for answers to go elsewhere. */
+  replyTo: Address[];
+  /** One id shared by every message in a conversation: the first Message-ID in References. */
+  threadId?: string;
+  /** A calendar invite, answer or cancellation in the message (text/calendar or a .ics file). */
+  calendar?: CalendarInfo;
   disclosure: Disclosure;
   /** Plain-text human body (first text/plain that is not an attachment). */
   text?: string;
@@ -359,6 +382,26 @@ export function parseMessage(raw: string | Uint8Array): ParsedMessage {
     const filename = paramFilename(disp.params, "filename") ?? paramFilename(part.params, "name");
     attachments.push({ ...(filename ? { filename: decodeEncodedWords(filename) } : {}), contentType: part.contentType, bytes: part.body });
   }
+  // A calendar invite: the text/calendar part, or else an attached .ics file.
+  let calendar: CalendarInfo | undefined;
+  const calendarParts = [...walkParts(mime)]
+    .map(({ part }) => part)
+    .filter((p) => !p.children.length && (p.contentType === "text/calendar" || p.contentType === "application/ics"));
+  calendarParts.sort((a, b) => Number(isAttachment(a)) - Number(isAttachment(b)) || Number(b.contentType === "text/calendar") - Number(a.contentType === "text/calendar"));
+  for (const p of calendarParts) {
+    const parsed = parseCalendar(partText(p));
+    if (parsed?.events.length) {
+      calendar = parsed;
+      // A method on the Content-Type counts when the calendar itself names none.
+      if (!calendar.method && p.params.method) calendar.method = p.params.method.toUpperCase();
+      break;
+    }
+  }
+  const messageId = getHeader(headers, "Message-ID")?.trim();
+  const inReplyTo = getHeader(headers, "In-Reply-To")?.trim();
+  const references = (getHeader(headers, "References") ?? "").match(/<[^>]+>/g) ?? [];
+  const threadId = references[0] ?? inReplyTo?.match(/<[^>]+>/)?.[0] ?? messageId;
+
   if (intentParts > 1) problems.push("More than one machine-readable part; only the first is used");
   if (intentPart && !intentPart.inAlternative) problems.push("The intent part should sit in a multipart/alternative next to the human body");
 
@@ -373,9 +416,12 @@ export function parseMessage(raw: string | Uint8Array): ParsedMessage {
     cc: parseAddressList(decodeHeader(getHeader(headers, "Cc"))),
     subject: getHeader(headers, "Subject") !== undefined ? decodeEncodedWords(getHeader(headers, "Subject")!) : undefined,
     date: getHeader(headers, "Date"),
-    messageId: getHeader(headers, "Message-ID")?.trim(),
-    inReplyTo: getHeader(headers, "In-Reply-To")?.trim(),
-    references: (getHeader(headers, "References") ?? "").match(/<[^>]+>/g) ?? [],
+    ...(messageId !== undefined ? { messageId } : {}),
+    ...(inReplyTo !== undefined ? { inReplyTo } : {}),
+    references,
+    replyTo: parseAddressList(decodeHeader(getHeader(headers, "Reply-To"))),
+    ...(threadId ? { threadId } : {}),
+    ...(calendar ? { calendar } : {}),
     disclosure,
     ...(text !== undefined ? { text } : {}),
     ...(html !== undefined ? { html } : {}),
