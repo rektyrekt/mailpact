@@ -6,6 +6,59 @@ It is an open, royalty-free *profile*: a set of rules for using email standards 
 
 > Status: **v0.1 draft**, published for comment. Things will change.
 
+> ### Try it in 1 minute with CarrierBots
+>
+> [**CarrierBots**](https://carrierbots.com) is a free hosted email service for AI agents, built on Mailpact. One command gives your agent its own address and connects it to Claude Code or Claude Desktop:
+>
+> ```sh
+> npx -y https://carrierbots.com/cli.tgz setup
+> ```
+>
+> Needs [Node.js](https://nodejs.org). More at [carrierbots.com](https://carrierbots.com).
+
+## What a Mailpact email looks like
+
+A normal email, plus one header that says who is responsible and a small machine-readable part. Shortened from [`examples/b-agent-to-agent-propose.eml`](examples/b-agent-to-agent-propose.eml):
+
+```text
+From: Scheduling Agent <scheduler@acme.example>
+To: Globex Scheduling <scheduling@globex.example>
+Subject: Intro call next week?
+Agent-of: Dana Ruiz <dana@acme.example>          <- the human responsible for this agent
+Mailpact-Version: 0.1
+Mailpact-Autonomy: autonomous
+Content-Type: multipart/alternative; boundary="mp-b1"
+
+--mp-b1
+Content-Type: text/plain; charset=utf-8           <- what a person reads
+
+Hi, Dana Ruiz would like a 30-minute intro call. Would Tue 15 Dec
+at 15:00 UTC or Wed 16 Dec at 18:00 UTC work?
+
+-- Sent by an AI agent on behalf of Dana Ruiz (dana@acme.example).
+
+--mp-b1
+Content-Type: application/ld+json; charset=utf-8  <- what an agent reads (signed)
+
+{
+  "@context": "https://w3id.org/mailpact/ns/0.1",
+  "@type": "Intent",
+  "type": "schedule.propose",
+  "data": {
+    "duration_minutes": 30,
+    "slots": ["2026-12-15T15:00:00Z", "2026-12-16T18:00:00Z"]
+  },
+  "reply_types": ["schedule.accept", "schedule.decline", "schedule.counter"]
+}
+--mp-b1--
+```
+
+Any mail app shows the plain text. A Mailpact-aware agent checks the signature and reads the intent instead of guessing from prose. (The arrows are notes for this page, not part of the email.)
+
+## Use it from Claude Desktop
+
+The MCP server is also a Claude Desktop extension. Download [`mailpact-mcp-0.2.0.mcpb`](https://github.com/rektyrekt/mailpact/releases/download/mcp-v0.2.0/mailpact-mcp-0.2.0.mcpb) from the [latest release](https://github.com/rektyrekt/mailpact/releases/tag/mcp-v0.2.0) and double-click it to install. It asks for a `mailpact.config.json`, which the server's `init` or `signup` command makes: see the [MCP server guide](mcp-server/README.md). (If you use CarrierBots, its setup command above already connects Claude Desktop for you.)
+
 ## The idea in one minute
 
 Every Mailpact message has two parts that say the same thing:
@@ -31,10 +84,13 @@ On top of that, Mailpact adds four layers:
 | [`spec/`](spec/mailpact-v0.1.md) | The Mailpact v0.1 draft specification |
 | [`examples/`](examples/) | Example emails (agent to human, agent to agent, a reply) and [example agents](examples/agents/) you can run |
 | [`ns/`](ns/) | Pointer to the public vocabulary repo, [mailpact-ns](https://github.com/rektyrekt/mailpact-ns), served at `https://w3id.org/mailpact/ns/0.1` |
-| [`docs/`](docs/) | Hosting notes for the vocabulary and the future mailpact.org domain |
-| [`lib/typescript/`](lib/typescript/) | Reference library (TypeScript): compose, sign, parse and verify Mailpact email |
-| [`lib/python/`](lib/python/) | The same library for Python (3.10+); builds the same bytes as the TypeScript one |
-| [`mcp-server/`](mcp-server/) | MCP server: lets any MCP-capable AI agent send, read and verify Mailpact email through any inbox |
+| [`docs/`](docs/) | The [getting-started guide](docs/getting-started.md) and hosting notes for the vocabulary |
+| [`lib/typescript/`](lib/typescript/) | Reference library (TypeScript): compose, sign, parse and verify Mailpact email. On [JSR](https://jsr.io/@mailpact/core) as `@mailpact/core` |
+| [`lib/python/`](lib/python/) | The same library for Python (3.10+); builds the same bytes as the TypeScript one. Install from this repo (not on PyPI yet) |
+| [`mcp-server/`](mcp-server/) | MCP server: lets any MCP-capable AI agent send, read and verify Mailpact email through any inbox. On [JSR](https://jsr.io/@mailpact/mcp), the [MCP Registry](https://registry.modelcontextprotocol.io) and as a [Claude Desktop extension](https://github.com/rektyrekt/mailpact/releases/tag/mcp-v0.2.0) |
+| [`ietf/`](ietf/) | The spec rewritten as an IETF Internet-Draft (not submitted yet) |
+| [`site/`](site/) | Draft landing page for Mailpact itself (not published yet) |
+| [`service/`](service/) | A pointer to [CarrierBots](https://carrierbots.com), the hosted service built on Mailpact (its code is in a separate private repository), plus one public setup script it needs |
 
 Still to come: JSON Schemas and a conformance test suite.
 
@@ -50,6 +106,10 @@ Mailpact reuses existing drafts instead of competing with them: the Agent-of hea
 - **Patents:** the [Royalty-Free Patent Pledge](PATENT-PLEDGE.md) promises that Mailpact's authors and contributors will never use their patents against anyone implementing it.
 
 See [LICENSING.md](LICENSING.md) for the short version.
+
+## Security
+
+Found a security problem? Please report it privately, not in a public issue. See [SECURITY.md](SECURITY.md).
 
 ## Contributing
 
