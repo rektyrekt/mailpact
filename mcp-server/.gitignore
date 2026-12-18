@@ -4,3 +4,4 @@ dist/
 mailpact.config.json
 keys/
 live-test/
+dist-mcpb/

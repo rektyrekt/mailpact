@@ -1,0 +1,80 @@
+# Lists the Mailpact MCP server in the official MCP Registry.
+#
+# Manual only. Run it with "check" first: it builds and checks the bundle and the
+# listing and publishes nothing. "publish" then creates the GitHub release
+# mcp-v<version> with the .mcpb bundle attached and submits server.json to the
+# registry (signed in as this repository through GitHub OIDC, so the server name
+# must start with io.github.rektyrekt/). The registry doesn't take JSR packages,
+# and we aren't on npm, so the listing points to the bundle on the release.
+name: Publish to MCP Registry
+
+on:
+  workflow_dispatch:
+    inputs:
+      action:
+        description: "check = build and check only, publish = make the release and list it"
+        type: choice
+        options: [check, publish]
+        default: check
+
+permissions:
+  contents: read
+
+jobs:
+  registry:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write # create the GitHub release (publish only)
+      id-token: write # sign in to the MCP Registry
+    env:
+      MCP_PUBLISHER_VERSION: v1.8.28
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+      - name: Build and test
+        run: |
+          (cd lib/typescript && npm ci && npm run build)
+          cd mcp-server && npm ci && npm test && npm run build:mcpb
+      - name: Check server.json against the registry's schema
+        run: |
+          pip install -q jsonschema
+          curl -fsSL -o schema.json "$(jq -r '."$schema"' mcp-server/dist-mcpb/server.json)"
+          python -c "import json,jsonschema; jsonschema.validate(json.load(open('mcp-server/dist-mcpb/server.json')), json.load(open('schema.json'))); print('server.json is valid')"
+      - name: The bundle starts and lists its tools
+        working-directory: mcp-server/dist-mcpb
+        run: |
+          mkdir b && cd b && unzip -q ../*.mcpb
+          node server/mailpact-mcp.mjs init --address agent@example.com --for me@example.com --config cfg.json
+          printf '%s\n' '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"ci","version":"1"}}}' \
+            '{"jsonrpc":"2.0","method":"notifications/initialized"}' '{"jsonrpc":"2.0","id":2,"method":"tools/list"}' \
+            | MAILPACT_SMTP_PASSWORD=x MAILPACT_IMAP_PASSWORD=x timeout 20 node server/mailpact-mcp.mjs --config cfg.json > out.jsonl || true
+          n=$(jq -s '[.[] | select(.id==2)][0].result.tools | length' out.jsonl)
+          echo "tools: $n"
+          test "$n" -ge 13
+      - name: Create the GitHub release with the bundle
+        if: inputs.action == 'publish'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          v=$(node -p "require('./mcp-server/package.json').version")
+          gh release create "mcp-v$v" mcp-server/dist-mcpb/*.mcpb --title "Mailpact MCP server $v" --notes "MCP Bundle for the Mailpact MCP server $v. Install it in Claude Desktop, or see mcp-server/README.md."
+      - name: Get mcp-publisher (verified)
+        if: inputs.action == 'publish'
+        uses: sigstore/cosign-installer@6f9f17788090df1f26f669e9d70d6ae9567deba6 # v4.1.2
+      - name: Submit to the MCP Registry
+        if: inputs.action == 'publish'
+        run: |
+          set -euo pipefail
+          archive="mcp-publisher_linux_amd64.tar.gz"
+          base="https://github.com/modelcontextprotocol/registry/releases/download/${MCP_PUBLISHER_VERSION}"
+          curl -fsSL -o "$archive" "$base/$archive"
+          curl -fsSL -o "$archive.sigstore.json" "$base/$archive.sigstore.json"
+          cosign verify-blob --bundle "$archive.sigstore.json" \
+            --certificate-identity "https://github.com/modelcontextprotocol/registry/.github/workflows/release.yml@refs/tags/${MCP_PUBLISHER_VERSION}" \
+            --certificate-oidc-issuer "https://token.actions.githubusercontent.com" "$archive"
+          tar xzf "$archive" mcp-publisher
+          cd mcp-server/dist-mcpb
+          ../../mcp-publisher login github-oidc
+          ../../mcp-publisher publish
