@@ -15,6 +15,18 @@ Status: **v0.1 draft**, following the v0.1 draft spec. Not yet published to npm.
 
 Runtime dependency: [`jose`](https://github.com/panva/jose) for JWS. MIME handling is built in and small on purpose.
 
+## Install
+
+The library is published on [JSR](https://jsr.io/@mailpact/core) as `@mailpact/core`:
+
+```sh
+npx jsr add @mailpact/core      # Node (npm); also: pnpm i jsr:@mailpact/core, yarn add jsr:@mailpact/core
+deno add jsr:@mailpact/core     # Deno
+bunx jsr add @mailpact/core     # Bun
+```
+
+Then import from `"@mailpact/core"`. The examples below use `"mailpact"`, the name inside this repository; both give you the same code.
+
 ## Quick start
 
 ```ts

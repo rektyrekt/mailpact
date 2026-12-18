@@ -1,0 +1,55 @@
+name: Publish to JSR
+
+# Publishes, in order, to https://jsr.io:
+#   @mailpact/core  (lib/typescript)  the Mailpact reference library
+#   @mailpact/mcp   (mcp-server)      the Mailpact MCP server
+#
+# No secrets or tokens: JSR trusts this repository through GitHub's OIDC
+# sign-in ("id-token: write" below). That only works after each package on
+# jsr.io is linked to rektyrekt/mailpact in its Settings tab.
+#
+# The version comes from each folder's package.json (copied into jsr.json
+# here), so bump it in package.json only. A version that is already on JSR
+# is skipped, so re-running is safe. Start it from the Actions tab.
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  id-token: write # lets JSR check that this repository is publishing
+
+concurrency:
+  group: publish-jsr
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Publish
+        shell: bash
+        run: |
+          set -euo pipefail
+          # sync DIR: copy DIR/package.json's version into DIR/jsr.json.
+          sync() {
+            node -e 'const d=process.argv[1],fs=require("fs"),v=require("./"+d+"/package.json").version,f=d+"/jsr.json",j=JSON.parse(fs.readFileSync(f,"utf8"));j.version=v;fs.writeFileSync(f,JSON.stringify(j,null,2)+"\n")' "$1"
+          }
+          LIB=$(node -p "require('./lib/typescript/package.json').version")
+          CORE=$(node -p "require('./lib/typescript/jsr.json').name")
+
+          # 1. The library. Its own source imports only npm packages (jose).
+          sync lib/typescript
+          (cd lib/typescript && npm ci && npm run build && npx -y jsr publish --allow-dirty)
+
+          # 2. The MCP server. In the repo it uses the library from the folder
+          #    next to it; on JSR it must depend on the published @mailpact/core.
+          sync mcp-server
+          (cd mcp-server && npm ci)
+          node -e 'const f="mcp-server/package.json",fs=require("fs"),p=JSON.parse(fs.readFileSync(f,"utf8"));p.dependencies.mailpact="npm:@jsr/"+process.argv[1].slice(1).replace("/","__")+"@^"+process.argv[2];fs.writeFileSync(f,JSON.stringify(p,null,2)+"\n")' "$CORE" "$LIB"
+          (cd mcp-server && npx -y jsr publish --allow-dirty)
