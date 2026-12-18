@@ -126,6 +126,7 @@ export async function makeAgent(o: AgentOptions): Promise<Agent> {
     resolveMx: async () => [{ exchange: `mx.${o.domain}`, priority: 10 }],
     ...(o.now ? { now: o.now } : {}),
     ...(o.approveCommand ? { approveCommand: o.approveCommand } : {}),
+    pollIntervalMs: 100,
   });
   const capabilities: Record<string, object> = {};
   if (o.elicit) capabilities.elicitation = {};

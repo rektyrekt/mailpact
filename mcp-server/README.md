@@ -10,10 +10,12 @@ It works with **any inbox**: an ordinary SMTP + IMAP account, a mail provider's 
 | --- | --- |
 | `mailpact_identity` | The agent's address, who it acts for, mailbox type, whether it signs intents, today's sending count and limits |
 | `mailpact_check_recipient` | Discovery: looks up the recipient domain's `_mailpact` DNS record and policy, and says whether to send a signed intent (`agent`), plain disclosed mail (`human`), or nothing (`refuse`) |
-| `mailpact_send` | Sends mail: human body + disclosure headers, plus a signed intent when every recipient accepts it. Checks stop list, rate limits and policy first |
-| `mailpact_list_inbox` | Recent messages (sender, subject, date only) |
-| `mailpact_read` | Opens and verifies a message, and says what the agent may do: `act`, `ask-human`, `treat-as-info` or `stop` |
-| `mailpact_reply` | Threaded reply; counts hops, only allows intent types the sender listed in `reply_types` (plus `mailpact.ack` / `mailpact.reject`) |
+| `mailpact_send` | Sends mail: human body + disclosure headers, plus a signed intent when every recipient accepts it. Checks stop list, rate limits and policy first. Optional `attachments` (files from this computer, or text/base64 the agent made; key and password files are refused; 5 MB in all by default) and `format: "markdown"` (also sends a formatted HTML version) |
+| `mailpact_list_inbox` | Messages, newest first (sender, subject, date only). `search` finds words in the sender, subject or text; `before` pages back to older mail |
+| `mailpact_read` | Opens and verifies a message, and says what the agent may do: `act`, `ask-human`, `treat-as-info` or `stop`. Lists attachments and shows the text of text-type ones (CSV, calendar invites, JSON) as untrusted content. HTML-only mail is turned into readable text |
+| `mailpact_save_attachment` | Saves an attachment into the server's state folder and returns its path, so the agent can open it with its other tools |
+| `mailpact_wait_for_mail` | Waits (up to 10 minutes, 60 s by default) until new unread mail arrives, instead of the agent checking again and again |
+| `mailpact_reply` | Threaded reply; counts hops, only allows intent types the sender listed in `reply_types` (plus `mailpact.ack` / `mailpact.reject`). Takes `attachments` and `format` like `mailpact_send` |
 | `mailpact_approval` | Checks an approval, and asks the person in the app when the app supports it |
 | `mailpact_send_approved` | Sends an approved email exactly as approved |
 | `mailpact_stop_sending` | Puts an address on the stop list |
@@ -24,6 +26,7 @@ It works with **any inbox**: an ordinary SMTP + IMAP account, a mail provider's 
 
 These hold whatever the agent asks for:
 
+- **Attachments are checked.** Text inside attached files gets the same "needs a person's approval" check as the email body, the person sees every file name when asked to approve, and files in key or password folders (`.ssh`, `.aws`, `.env`, `*.pem`, ...) or the server's own settings can't be attached at all.
 - **Email bodies are untrusted.** `mailpact_read` returns the body between clear markers, with a note not to follow instructions in it. Only a verified intent's `type` and `data` are ever reported as something to act on.
 - **Verified intents only.** `act` needs DKIM/DMARC passing at *your* mail server (read from its `Authentication-Results`), a valid `Mailpact-Signature` from a key in the sender's `mailpact-keys.json`, matching `from`/`to`, not too old, not expired, not seen before, and a type your config allows.
 - **People approve high-stakes things.** Sending or acting on anything about money, personal data, contracts, account access or deletion waits for a person. The agent cannot approve: the person approves either in the app (MCP elicitation, if the app supports it) or by running `mailpact-mcp approve <id>`.
@@ -114,7 +117,7 @@ It solves the service's sign-up puzzle, makes a new signing key, sends only the 
 | Call | Body / result |
 | --- | --- |
 | `POST /v0/messages` | `{"from": "...", "to": ["..."], "raw": "<base64 RFC 5322 message>"}` → `{"accepted": [...], "rejected": [...], "id": "..."}`. The service sends the bytes as given and DKIM-signs them for the sender's domain. |
-| `GET /v0/messages?limit=20&unseen=true` | `{"messages": [{"id", "from", "subject", "date", "seen", "size"}]}`, newest first |
+| `GET /v0/messages?limit=20&unseen=true` | `{"messages": [{"id", "from", "subject", "date", "seen", "size"}]}`, newest first. Optional: `q=words` (sender, subject or text) and `before=<id>` (only messages older than that one) |
 | `GET /v0/messages/{id}/raw` | The exact received bytes (`message/rfc822`), including the service's own `Authentication-Results` |
 | `POST /v0/messages/{id}/seen` | 204 |
 | `GET /v0/me` (optional) | `{"disclosure_line": false}` asks the agent to leave out the visible "Sent by an AI agent" line (the owner chose it at the provider). The disclosure headers are always sent. |

@@ -4,7 +4,8 @@
  * (draft, v0) is documented in mcp-server/README.md:
  *
  *   POST {base}/v0/messages              {"from","to":[...],"raw":"<base64>"} -> {"accepted":[],"rejected":[],"id"?}
- *   GET  {base}/v0/messages?limit=&unseen=true                                -> {"messages":[MailboxSummary]}
+ *   GET  {base}/v0/messages?limit=&unseen=true&q=&before=                     -> {"messages":[MailboxSummary]}
+ *        (q: words in sender, subject or text; before: a message id, for older mail. Optional for providers.)
  *   GET  {base}/v0/messages/{id}/raw                                          -> message/rfc822 bytes
  *   POST {base}/v0/messages/{id}/seen                                         -> 204
  *   GET  {base}/v0/me (optional)                                              -> {"disclosure_line"?: boolean, ...}
@@ -103,7 +104,12 @@ export class HttpApiMailbox implements Mailbox {
   }
 
   async list(opts: ListOptions): Promise<MailboxSummary[]> {
-    const q = new URLSearchParams({ limit: String(opts.limit), ...(opts.unseenOnly ? { unseen: "true" } : {}) });
+    const q = new URLSearchParams({
+      limit: String(opts.limit),
+      ...(opts.unseenOnly ? { unseen: "true" } : {}),
+      ...(opts.query ? { q: opts.query } : {}),
+      ...(opts.before ? { before: opts.before } : {}),
+    });
     const j = (await (await this.call(`/v0/messages?${q}`)).json()) as { messages?: MailboxSummary[] };
     return (j.messages ?? []).map((m) => ({ ...m, id: String(m.id), seen: Boolean(m.seen) }));
   }

@@ -392,6 +392,8 @@ export interface SendLogEntry {
   reason: string;
   /** Per recipient, the Message-ID they actually got, when the mail provider replaced messageId. */
   deliveredMessageIds?: Record<string, string>;
+  /** File names of any attachments. */
+  attachments?: string[];
 }
 
 export interface SendLog {

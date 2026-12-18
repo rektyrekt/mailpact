@@ -99,7 +99,17 @@ export class SmtpImapMailbox implements Mailbox {
 
   async list(opts: ListOptions): Promise<MailboxSummary[]> {
     return this.withImap(async (client) => {
-      const found = await client.search(opts.unseenOnly ? { seen: false } : { all: true }, { uid: true });
+      const criteria: Record<string, unknown> = opts.unseenOnly ? { seen: false } : { all: true };
+      // IMAP TEXT searches the headers and body for the words as written.
+      const query = (opts.query ?? "").replace(/\s+/g, " ").trim();
+      if (query) criteria.text = query;
+      if (opts.before !== undefined) {
+        if (!/^\d+$/.test(opts.before)) throw new Error(`Unknown message id ${opts.before}`);
+        const top = Number(opts.before) - 1;
+        if (top < 1) return [];
+        criteria.uid = `1:${top}`;
+      }
+      const found = await client.search(criteria, { uid: true });
       const uids = (found || []).sort((a, b) => b - a).slice(0, opts.limit);
       if (uids.length === 0) return [];
       const out: MailboxSummary[] = [];
