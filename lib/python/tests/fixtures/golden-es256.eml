@@ -1,0 +1,43 @@
+From: scheduler@acme.example
+To: calendar@globex.example
+Subject: Meeting next week
+Date: Fri, 18 Dec 2026 15:04:05 +0000
+Message-ID: <golden-es256@acme.example>
+Agent-of: dana@acme.example
+Mailpact-Version: 0.1
+Mailpact-Autonomy: autonomous
+Mailpact-Hops: 2
+Auto-Submitted: auto-replied
+Mailpact-Signature: eyJhbGciOiJFUzI1NiIsImtpZCI6ImdvbGRlbi1lYyJ9..bCcEXLMYkW
+ V7BHLycMVezuR00NRrVhv82hCatx49hDa644Id5i9tdQBocd9Iz6OIFlUmMmbJkjWVBIhq_OmyY
+ A
+MIME-Version: 1.0
+Content-Type: multipart/alternative; boundary="mp-alt-2c0fadfbe1d3df79"
+
+--mp-alt-2c0fadfbe1d3df79
+Content-Type: text/plain; charset=utf-8
+
+Would Tuesday at 10:00 or Wednesday at 14:00 work?
+
+-- Sent by an AI agent on behalf of dana@acme.example.
+   Reply STOP to stop messages from this agent.
+
+--mp-alt-2c0fadfbe1d3df79
+Content-Type: application/ld+json; charset=utf-8
+Content-Purpose: Machine-readable
+Content-Transfer-Encoding: base64
+
+ewogICJAY29udGV4dCI6ICJodHRwczovL3czaWQub3JnL21haWxwYWN0L25zLzAuMSIsCiAgIkB0
+eXBlIjogIkludGVudCIsCiAgIm1haWxwYWN0IjogIjAuMSIsCiAgImlkIjogInVybjp1dWlkOjEx
+MTExMTExLTIyMjItNDMzMy04NDQ0LTU1NTU1NTU1NTU1NSIsCiAgInR5cGUiOiAic2NoZWR1bGUu
+cHJvcG9zZSIsCiAgInN1bW1hcnkiOiAiUsOpdW5pb24gbWFyZGkgMTA6MDAgb3UgbWVyY3JlZGkg
+MTQ6MDAgPyIsCiAgImZyb20iOiAic2NoZWR1bGVyQGFjbWUuZXhhbXBsZSIsCiAgInRvIjogWwog
+ICAgImNhbGVuZGFyQGdsb2JleC5leGFtcGxlIgogIF0sCiAgImNyZWF0ZWQiOiAiMjAyNi0xMi0x
+OFQxNTowNDowMFoiLAogICJkYXRhIjogewogICAgInNsb3RzIjogWwogICAgICAiMjAyNi0xMi0y
+MlQxMDowMDowMFoiLAogICAgICAiMjAyNi0xMi0yM1QxNDowMDowMFoiCiAgICBdLAogICAgImR1
+cmF0aW9uTWludXRlcyI6IDMwLAogICAgIm5vdGUiOiAiw6ltb2ppIPCfjokiLAogICAgIm5lc3Rl
+ZCI6IHsKICAgICAgIm9rIjogdHJ1ZSwKICAgICAgIm4iOiBudWxsCiAgICB9CiAgfSwKICAiaW5f
+cmVwbHlfdG8iOiBudWxsLAogICJyZXBseV90eXBlcyI6IFsKICAgICJzY2hlZHVsZS5hY2NlcHQi
+LAogICAgInNjaGVkdWxlLmRlY2xpbmUiCiAgXSwKICAicmVxdWlyZXMiOiAibm9uZSIsCiAgImV4
+cGlyZXMiOiAiMjAyNi0xMi0yMVQwMDowMDowMFoiCn0K
+--mp-alt-2c0fadfbe1d3df79--

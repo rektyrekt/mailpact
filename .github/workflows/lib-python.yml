@@ -1,0 +1,55 @@
+name: Python library
+
+on:
+  push:
+    branches: [main]
+    paths: ["lib/python/**", "lib/typescript/**", "examples/**", ".github/workflows/lib-python.yml"]
+  pull_request:
+    paths: ["lib/python/**", "lib/typescript/**", "examples/**", ".github/workflows/lib-python.yml"]
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        python: ["3.10", "3.13"]
+    defaults:
+      run:
+        working-directory: lib/python
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+      - run: pip install -e ".[test,dns]" ruff mypy
+      - run: ruff check src tests
+      - run: ruff format --check src tests
+      - run: mypy src
+      - run: pytest -q
+
+  # Builds fresh fixtures with the TypeScript library (new random keys each run)
+  # and checks that the Python library still produces the same bytes.
+  same-as-typescript:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - name: Build the TypeScript library and new fixtures
+        working-directory: lib/typescript
+        run: |
+          npm ci
+          npm run build
+          node scripts/python-golden.mjs
+      - name: Python tests against them
+        working-directory: lib/python
+        run: |
+          pip install -e ".[test]"
+          pytest -q tests/test_interop.py

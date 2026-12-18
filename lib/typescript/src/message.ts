@@ -71,7 +71,7 @@ export interface ComposeOptions {
   /** Defaults to auto-replied when hops > 0, else auto-generated. */
   autoSubmitted?: "auto-generated" | "auto-replied" | "no";
   aiProcessingPreference?: string;
-  /** List-Unsubscribe targets; oneClick adds List-Unsubscribe-Post (RFC 8058). */
+  /** List-Unsubscribe targets: mailto is an address or a mailto: URI; oneClick adds List-Unsubscribe-Post (RFC 8058). */
   listUnsubscribe?: { mailto?: string; https?: string; oneClick?: boolean };
   attachments?: Attachment[];
   date?: Date;
@@ -224,7 +224,9 @@ export async function composeMessage(opts: ComposeOptions): Promise<ComposedMess
   if (signature) headers.push(["Mailpact-Signature", foldOpaque("Mailpact-Signature", signature)]);
   if (opts.listUnsubscribe) {
     const targets: string[] = [];
-    if (opts.listUnsubscribe.mailto) targets.push(`<${opts.listUnsubscribe.mailto}>`);
+    const mailto = opts.listUnsubscribe.mailto;
+    // RFC 2369 wants a URI: a bare address gets its mailto: scheme.
+    if (mailto) targets.push(`<${/^mailto:/i.test(mailto) ? mailto : `mailto:${mailto}`}>`);
     if (opts.listUnsubscribe.https) targets.push(`<${opts.listUnsubscribe.https}>`);
     if (targets.length) headers.push(["List-Unsubscribe", targets.join(", ")]);
     if (opts.listUnsubscribe.oneClick && opts.listUnsubscribe.https) headers.push(["List-Unsubscribe-Post", "List-Unsubscribe=One-Click"]);
