@@ -91,7 +91,7 @@ Then add your mail server's details to the config file it makes, and `mailpact-m
 
 ## Use it from Claude Desktop
 
-The MCP server is also a Claude Desktop extension. Download [`mailpact-mcp-0.2.0.mcpb`](https://github.com/rektyrekt/mailpact/releases/download/mcp-v0.2.0/mailpact-mcp-0.2.0.mcpb) from the [latest release](https://github.com/rektyrekt/mailpact/releases/tag/mcp-v0.2.0) and double-click it to install. It asks for a `mailpact.config.json`, which the server's `init` or `signup` command makes: see the [MCP server guide](mcp-server/README.md). (If you use CarrierBots, its setup command above already connects Claude Desktop for you.)
+The MCP server is also a Claude Desktop extension. Download [`mailpact-mcp-0.3.0.mcpb`](https://github.com/rektyrekt/mailpact/releases/download/mcp-v0.3.0/mailpact-mcp-0.3.0.mcpb) from the [latest release](https://github.com/rektyrekt/mailpact/releases/tag/mcp-v0.3.0) and double-click it to install. It asks for a `mailpact.config.json`, which the server's `init` or `signup` command makes: see the [MCP server guide](mcp-server/README.md). (If you use CarrierBots, its setup command above already connects Claude Desktop for you.)
 
 ## The idea in one minute
 
@@ -121,7 +121,7 @@ On top of that, Mailpact adds four layers:
 | [`docs/`](docs/) | The [getting-started guide](docs/getting-started.md), [interop with other projects](docs/interop.md) (mailmesh tested, AAMP mapped) and hosting notes for the vocabulary |
 | [`lib/typescript/`](lib/typescript/) | Reference library (TypeScript): compose, sign, parse and verify Mailpact email. On [JSR](https://jsr.io/@mailpact/core) as `@mailpact/core` |
 | [`lib/python/`](lib/python/) | The same library for Python (3.10+); builds the same bytes as the TypeScript one. Install from this repo (not on PyPI yet) |
-| [`mcp-server/`](mcp-server/) | MCP server: lets any MCP-capable AI agent send, read and verify Mailpact email through any inbox. On [JSR](https://jsr.io/@mailpact/mcp), the [MCP Registry](https://registry.modelcontextprotocol.io) and as a [Claude Desktop extension](https://github.com/rektyrekt/mailpact/releases/tag/mcp-v0.2.0) |
+| [`mcp-server/`](mcp-server/) | MCP server: lets any MCP-capable AI agent send, read and verify Mailpact email through any inbox. On [JSR](https://jsr.io/@mailpact/mcp), the [MCP Registry](https://registry.modelcontextprotocol.io) and as a [Claude Desktop extension](https://github.com/rektyrekt/mailpact/releases/tag/mcp-v0.3.0) |
 | [`ietf/`](ietf/) | The spec rewritten as an IETF Internet-Draft (not submitted yet) |
 | [`site/`](site/) | Draft landing page for Mailpact itself (not published yet) |
 | [`service/`](service/) | A pointer to [CarrierBots](https://carrierbots.com), the hosted service built on Mailpact (its code is in a separate private repository), plus one public setup script it needs |
