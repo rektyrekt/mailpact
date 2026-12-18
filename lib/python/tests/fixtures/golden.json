@@ -148,8 +148,8 @@
   },
   "edPrivateJwk": {
     "crv": "Ed25519",
-    "d": "Li9HU1oHgLZaANsAk5qtM6W6Lperwu5G-e_v_erAIck",
-    "x": "CVBliP168J9mzVYhOEbBzVEjWTmi-r-vIDz7-mEHpDU",
+    "d": "BiYJddIAGvHf5JObKKpG9m8mgXFPxIhdnZp_lLPetgg",
+    "x": "MlMUb9AXFMWgzEzs8BVwa7DKuKhh87WqXtNrGp-eV94",
     "kty": "OKP",
     "kid": "golden-ed",
     "alg": "EdDSA",
@@ -160,7 +160,7 @@
     "keys": [
       {
         "crv": "Ed25519",
-        "x": "CVBliP168J9mzVYhOEbBzVEjWTmi-r-vIDz7-mEHpDU",
+        "x": "MlMUb9AXFMWgzEzs8BVwa7DKuKhh87WqXtNrGp-eV94",
         "kty": "OKP",
         "kid": "golden-ed",
         "alg": "EdDSA",
@@ -168,8 +168,8 @@
       },
       {
         "kty": "EC",
-        "x": "mWAyejxFWs6YMrgYqyw28YGebXvQojdRfx0ENnNvOAg",
-        "y": "QHGHXDcxfOLxv2-lYDa6Y_pBMRQ5gJo5kT9qd6qdFyA",
+        "x": "qXu2rRJ9PCTHwJBuH6XzMvp_dQPX1nU_kRjS3EaEY-s",
+        "y": "cOMb9OU0BQzt8DCRw0JiannLUFpILHqXLIRHfhsE3n4",
         "crv": "P-256",
         "kid": "golden-ec",
         "alg": "ES256",

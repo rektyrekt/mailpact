@@ -21,7 +21,9 @@ from .discovery import (
     DNS_LABEL,
     DNS_VERSION,
     MAX_DOCUMENT_BYTES,
+    MAX_KEYS_CACHE_SECONDS,
     MAX_POLICY_CACHE_SECONDS,
+    WELL_KNOWN_KEYS_PATH,
     WELL_KNOWN_PATH,
     DiscoveryOptions,
     DiscoveryResult,
@@ -44,6 +46,7 @@ from .discovery import (
     fetch_policy,
     is_https_url,
     keys_from_discovery,
+    keys_url_for,
     lookup_dns_record,
     parse_dns_record,
     validate_policy,
@@ -104,6 +107,16 @@ from .message import (
     read_intent,
 )
 from .mime import Header, MimePart, parse_entity, walk_parts
+from .recipients import (
+    MAX_ALLOW_ENTRIES,
+    AllowList,
+    HoldMode,
+    RecipientRules,
+    is_allowed_recipient,
+    normalize_allow_entry,
+    normalize_allow_list,
+    recipients_needing_approval,
+)
 from .safety import (
     DAY,
     DEFAULT_LOW_STAKES_TYPES,
@@ -125,12 +138,14 @@ from .safety import (
     evaluate_incoming,
     is_stop_request,
     new_text_only,
+    replay_key,
     suppress_generic_auto_reply,
     text_approval_categories,
 )
 from .signature import (
     ALLOWED_ALGORITHMS,
     DEFAULT_ALGORITHM,
+    INTENT_JWS_TYP,
     JWK,
     GeneratedKey,
     KeySource,
@@ -142,13 +157,14 @@ from .signature import (
     b64url_encode,
     build_keys_file,
     generate_signing_key,
+    is_intent_typ,
     parse_signature_header,
     sign_intent,
     validate_keys_file,
     verify_intent_signature,
 )
 
-__version__ = "0.2.0"
+__version__ = "0.3.0"
 
 __all__ = [
     "Action",
@@ -281,4 +297,18 @@ __all__ = [
     "verify_intent_signature",
     "walk_parts",
     "WELL_KNOWN_PATH",
+    "INTENT_JWS_TYP",
+    "is_intent_typ",
+    "replay_key",
+    "keys_url_for",
+    "MAX_KEYS_CACHE_SECONDS",
+    "WELL_KNOWN_KEYS_PATH",
+    "MAX_ALLOW_ENTRIES",
+    "AllowList",
+    "HoldMode",
+    "RecipientRules",
+    "is_allowed_recipient",
+    "normalize_allow_entry",
+    "normalize_allow_list",
+    "recipients_needing_approval",
 ]

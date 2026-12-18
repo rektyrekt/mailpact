@@ -174,11 +174,17 @@ async function main(): Promise<void> {
       out(stateStore().remove(address) ? `${address} removed from the stop list.` : `${address} was not on the stop list.`);
       return;
     }
+    case "demo": {
+      const { runDemo } = await import("./demo.js");
+      const r = await runDemo();
+      if (!r.ok) process.exitCode = 1;
+      return;
+    }
     case "log":
       for (const e of stateStore().log()) out(`${e.at}  to ${e.to.join(", ")}  ${e.intentType ?? "(no intent)"}  ${e.reason}`);
       return;
     default:
-      out("Commands: serve (default), init, signup, domain, pending, approve ID, deny ID, unstop ADDRESS, log");
+      out("Commands: serve (default), demo, init, signup, domain, pending, approve ID, deny ID, unstop ADDRESS, log");
       process.exitCode = 1;
   }
 }

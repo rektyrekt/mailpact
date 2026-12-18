@@ -3,9 +3,9 @@ name: TypeScript library
 on:
   push:
     branches: [main]
-    paths: ["lib/typescript/**", "examples/**", ".github/workflows/lib-typescript.yml"]
+    paths: ["lib/typescript/**", "spec/conformance/**", "spec/schemas/**", "examples/**", ".github/workflows/lib-typescript.yml"]
   pull_request:
-    paths: ["lib/typescript/**", "examples/**", ".github/workflows/lib-typescript.yml"]
+    paths: ["lib/typescript/**", "spec/conformance/**", "spec/schemas/**", "examples/**", ".github/workflows/lib-typescript.yml"]
 
 permissions:
   contents: read
@@ -34,3 +34,7 @@ jobs:
         run: |
           node scripts/make-signed-examples.mjs
           git diff --exit-code -- ../../examples/signed
+      - name: Conformance cases are up to date
+        run: |
+          node scripts/make-conformance.mjs
+          git diff --exit-code -- ../../spec/conformance

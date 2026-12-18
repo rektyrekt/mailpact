@@ -1,0 +1,39 @@
+Authentication-Results: mx.globex.example; dkim=pass header.d=acme.example; spf=pass smtp.mailfrom=acme.example; dmarc=pass header.from=acme.example
+DKIM-Signature: v=1; a=ed25519-sha256; d=acme.example; s=mps1; h=From:Agent-of:Mailpact-Version:Mailpact-Autonomy:Mailpact-Signature:To:Subject:Date:Message-ID:Auto-Submitted; bh=conformance; b=conformance
+From: scheduler@acme.example
+To: scheduling@globex.example
+Subject: Intro call
+Date: Tue, 08 Dec 2026 14:02:00 +0000
+Message-ID: <c7@acme.example>
+Agent-of: dana@acme.example
+Mailpact-Version: 0.1
+Mailpact-Autonomy: autonomous
+Auto-Submitted: auto-generated
+Mailpact-Signature: eyJhbGciOiJFZERTQSIsImtpZCI6ImFjbWUtMjAyNiJ9..8YiVS0f6cwj6XX2w1y0tQ3_24A1Vscgygiau2jB_FI2qzMQ1V91T9MUiLTU7WG-EWtvC-x9SVyQBvZ3JkFUxCw
+MIME-Version: 1.0
+Content-Type: multipart/alternative; boundary="mp-alt-91b7af6d9d38ecd5"
+
+--mp-alt-91b7af6d9d38ecd5
+Content-Type: text/plain; charset=utf-8
+
+Dana would like a 30-minute intro call on Tue 15 Dec at 15:00 UTC or Wed 16 Dec at 18:00 UTC.
+
+-- Sent by an AI agent on behalf of dana@acme.example.
+   Reply STOP to stop messages from this agent.
+
+--mp-alt-91b7af6d9d38ecd5
+Content-Type: application/ld+json; charset=utf-8
+Content-Purpose: Machine-readable
+Content-Transfer-Encoding: base64
+
+ewogICJAY29udGV4dCI6ICJodHRwczovL3czaWQub3JnL21haWxwYWN0L25zLzAuMSIsCiAgIkB0
+eXBlIjogIkludGVudCIsCiAgIm1haWxwYWN0IjogIjAuMSIsCiAgImlkIjogInVybjp1dWlkOjBl
+MGI1YzFhLTExMTEtNGMyZC05ZTNmLTAwMDAwMDAwMDAwMSIsCiAgInR5cGUiOiAic2NoZWR1bGUu
+cHJvcG9zZSIsCiAgInN1bW1hcnkiOiAiMzAtbWludXRlIGludHJvIGNhbGwgbmV4dCB3ZWVrIiwK
+ICAiZnJvbSI6ICJzY2hlZHVsZXJAYWNtZS5leGFtcGxlIiwKICAidG8iOiBbCiAgICAic2NoZWR1
+bGluZ0BnbG9iZXguZXhhbXBsZSIKICBdLAogICJjcmVhdGVkIjogIjIwMjYtMTItMDhUMTQ6MDI6
+MDBaIiwKICAiZGF0YSI6IHsKICAgICJkdXJhdGlvbl9taW51dGVzIjogMzAsCiAgICAic2xvdHMi
+OiBbCiAgICAgICIyMDI2LTEyLTE1VDE1OjAwOjAwWiIsCiAgICAgICIyMDI2LTEyLTE2VDE4OjAw
+OjAwWiIKICAgIF0KICB9LAogICJyZXBseV90eXBlcyI6IFsKICAgICJzY2hlZHVsZS5hY2NlcHQi
+LAogICAgInNjaGVkdWxlLmRlY2xpbmUiCiAgXQp9Cg==
+--mp-alt-91b7af6d9d38ecd5--

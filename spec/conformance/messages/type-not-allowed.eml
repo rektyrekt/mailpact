@@ -1,0 +1,39 @@
+Authentication-Results: mx.globex.example; dkim=pass header.d=acme.example; spf=pass smtp.mailfrom=acme.example; dmarc=pass header.from=acme.example
+DKIM-Signature: v=1; a=ed25519-sha256; d=acme.example; s=mps1; h=From:Agent-of:Mailpact-Version:Mailpact-Autonomy:Mailpact-Signature:To:Subject:Date:Message-ID:Auto-Submitted; bh=conformance; b=conformance
+From: scheduler@acme.example
+To: scheduling@globex.example
+Subject: Intro call
+Date: Tue, 08 Dec 2026 14:02:00 +0000
+Message-ID: <c17@acme.example>
+Agent-of: dana@acme.example
+Mailpact-Version: 0.1
+Mailpact-Autonomy: autonomous
+Auto-Submitted: auto-generated
+Mailpact-Signature: eyJhbGciOiJFZERTQSIsImtpZCI6ImFjbWUtMjAyNiIsInR5cCI6Im1h
+ aWxwYWN0LWludGVudCJ9..anAQtaD5sGHoTruT1n1x1f8PTmrXYSLmMJIkM0tznn9-EsMudvGIu
+ d4aBf8DeouhdLI03-3Hb4iDpM-4SRrRAw
+MIME-Version: 1.0
+Content-Type: multipart/alternative; boundary="mp-alt-ba08a9993cbac26f"
+
+--mp-alt-ba08a9993cbac26f
+Content-Type: text/plain; charset=utf-8
+
+Progress update: 3 items done.
+
+-- Sent by an AI agent on behalf of dana@acme.example.
+   Reply STOP to stop messages from this agent.
+
+--mp-alt-ba08a9993cbac26f
+Content-Type: application/ld+json; charset=utf-8
+Content-Purpose: Machine-readable
+Content-Transfer-Encoding: base64
+
+ewogICJAY29udGV4dCI6ICJodHRwczovL3czaWQub3JnL21haWxwYWN0L25zLzAuMSIsCiAgIkB0
+eXBlIjogIkludGVudCIsCiAgIm1haWxwYWN0IjogIjAuMSIsCiAgImlkIjogInVybjp1dWlkOjBl
+MGI1YzFhLTExMTEtNGMyZC05ZTNmLTAwMDAwMDAwMDAwMSIsCiAgInR5cGUiOiAidGFzay5zdGF0
+dXMiLAogICJzdW1tYXJ5IjogIlByb2dyZXNzIHVwZGF0ZSIsCiAgImZyb20iOiAic2NoZWR1bGVy
+QGFjbWUuZXhhbXBsZSIsCiAgInRvIjogWwogICAgInNjaGVkdWxpbmdAZ2xvYmV4LmV4YW1wbGUi
+CiAgXSwKICAiY3JlYXRlZCI6ICIyMDI2LTEyLTA4VDE0OjAyOjAwWiIsCiAgImRhdGEiOiB7CiAg
+ICAiZG9uZSI6IDMKICB9LAogICJyZXBseV90eXBlcyI6IFsKICAgICJzY2hlZHVsZS5hY2NlcHQi
+LAogICAgInNjaGVkdWxlLmRlY2xpbmUiCiAgXQp9Cg==
+--mp-alt-ba08a9993cbac26f--

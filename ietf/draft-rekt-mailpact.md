@@ -96,6 +96,22 @@ normative:
       - {initials: N., surname: Sakimura, fullname: Nat Sakimura}
     date: 2015-05
     seriesinfo: {RFC: 7515, DOI: 10.17487/RFC7515}
+  RFC9111:
+    title: "HTTP Caching"
+    author:
+      - {initials: R., surname: Fielding, fullname: Roy T. Fielding, role: editor}
+      - {initials: M., surname: Nottingham, fullname: Mark Nottingham, role: editor}
+      - {initials: J., surname: Reschke, fullname: Julian Reschke, role: editor}
+    date: 2022-06
+    seriesinfo: {STD: 98, RFC: 9111, DOI: 10.17487/RFC9111}
+  RFC8725:
+    title: "JSON Web Token Best Current Practices"
+    author:
+      - {initials: Y., surname: Sheffer, fullname: Yaron Sheffer}
+      - {initials: D., surname: Hardt, fullname: Dick Hardt}
+      - {initials: M., surname: Jones, fullname: Michael B. Jones}
+    date: 2020-02
+    seriesinfo: {BCP: 225, RFC: 8725, DOI: 10.17487/RFC8725}
   RFC7517:
     title: "JSON Web Key (JWK)"
     author: {initials: M., surname: Jones, fullname: Michael B. Jones}
@@ -445,7 +461,7 @@ Anyone MAY define extension types with a reverse-domain-name prefix, for example
 
 # Discovery {#discovery}
 
-A domain that accepts agent mail publishes a TXT record at the underscored {{RFC8552}} name "_mailpact" and a policy document over HTTPS, in the manner of MTA-STS {{RFC8461}}.
+A domain that accepts agent mail publishes a TXT record at the underscored {{RFC8552}} name "_mailpact" and a policy document over HTTPS, in the manner of MTA-STS {{RFC8461}}. A domain that only sends signed intents publishes where its key set is ({{keys}}).
 
 ~~~ dns-rr
 _mailpact.acme.example. IN TXT ( "v=MAILPACT1; "
@@ -453,11 +469,14 @@ _mailpact.acme.example. IN TXT ( "v=MAILPACT1; "
 ~~~
 
 ~~~ abnf
-mailpact-record = "v=MAILPACT1" *WSP ";" *WSP "policy=" https-uri
-                  *(*WSP ";" *WSP tag)
+mailpact-record = "v=MAILPACT1" 1*(*WSP ";" *WSP tag)
+                  ; at least one "policy" or "keys" tag
+tag             = policy-tag / keys-tag / other-tag
+policy-tag      = "policy=" https-uri
+keys-tag        = "keys=" https-uri
 ~~~
 
-Absence of the record means the domain has not opted in. Senders MAY still send Mailpact-Disclose mail to such a domain but SHOULD treat the recipient as a person and omit the intent.
+The "policy" tag locates the policy document; the "keys" tag locates the key set ({{keys}}). A record MUST contain at least one of them, and receivers ignore tags they do not know. Absence of the record, or a record without "policy", means the domain has not opted in to receiving agent mail. Senders MAY still send Mailpact-Disclose mail to such a domain but SHOULD treat the recipient as a person and omit the intent.
 
 The policy document is JSON:
 
@@ -481,7 +500,15 @@ The policy document is JSON:
 * The policy document MUST be retrieved over HTTPS {{RFC9110}}; a sender MUST NOT use a policy retrieved otherwise.
 * Mailpact-Full senders MUST retrieve the policy before the first message to a domain, MUST NOT cache it for more than 24 hours, and MUST respect "rate_limit" and "require".
 * A "default" of "human" means addresses not listed are read by people; senders send Mailpact-Disclose mail only to them.
-* "keys" names the domain's key set ({{signing}}).
+* "keys" names the domain's key set ({{keys}}).
+
+## Locating Key Sets {#keys}
+
+Receivers locate a sender domain's key set by trying, in order: the "keys" tag of the domain's "_mailpact" record; the "keys" member of its policy document; and "https://" domain "/.well-known/mailpact-keys.json" {{RFC8615}}. The first that is present is used. A URI named by the record or policy MUST be retrievable; only the well-known location may be absent. The URI may be on another host, so that a mail service can publish key sets for its customers' domains. This lets a domain that sends signed intents but receives no agent mail publish its keys with a single DNS record or a single file.
+
+Receivers SHOULD retrieve key sets only for messages that carry an intent part.
+
+{{I-D.ietf-sml-trust}} names JWS as a way to sign structured data but does not say how to locate keys; this section fills that gap for Mailpact, following the DKIM {{RFC6376}} model of keys published under the signing domain.
 
 # Trust and Safety {#safety}
 
@@ -493,8 +520,9 @@ A Mailpact-Structured sender additionally signs the intent:
 
 * The signature is a JWS {{RFC7515}} in the Compact Serialization with detached content (Appendix F of {{RFC7515}}), that is "protected..signature" with an empty payload segment, carried in the Mailpact-Signature header field. Receivers remove folding white space before processing it. The payload is the exact octets of the JSON-LD part after removal of its content transfer encoding.
 * Receivers MUST verify the signature over those octets before parsing them as JSON.
-* The JWS protected header MUST contain "alg" and "kid". Senders SHOULD use "EdDSA" with Ed25519 keys {{RFC8037}}. Receivers MUST reject "none" and symmetric algorithms.
-* The public key is found by "kid" in the key set named by the domain's policy: a JWK Set {{RFC7517}} with an added member "mailpact": "0.1". A key set MUST NOT contain private keys.
+* The JWS protected header MUST contain "alg", "kid" and "typ" with the value "mailpact-intent" (explicit typing, Section 3.11 of {{RFC8725}}). Receivers MUST reject a signature whose "typ" is absent or different, comparing case-insensitively and accepting the equivalent "application/mailpact-intent". This prevents a signature made by the same key for another purpose from being accepted as an intent signature, and the reverse. Receivers MUST reject a protected header that contains "crit".
+* Senders SHOULD use "EdDSA" with Ed25519 keys {{RFC8037}}. Receivers MUST reject "none" and symmetric algorithms.
+* The public key is found by "kid" in the sender domain's key set ({{keys}}): a JWK Set {{RFC7517}} with the added members "mailpact" (the version, "0.1") and, optionally, "revoked" (an array of "kid" values that MUST NOT be trusted). A key set MUST NOT contain private keys, MUST NOT list a "kid" twice, and MUST NOT list a "kid" both as a key and as revoked. A "kid" MUST NOT be reused for a different key.
 
 ~~~ abnf
 mailpact-signature = "Mailpact-Signature:" [FWS] b64url [FWS]
@@ -502,9 +530,15 @@ mailpact-signature = "Mailpact-Signature:" [FWS] b64url [FWS]
 b64url             = 1*( ALPHA / DIGIT / "-" / "_" )
 ~~~
 
-Because the intent's "from", "to" and "created" are inside the signed bytes, a captured intent cannot be replayed to another recipient or much later. A receiver MUST NOT act on an intent whose "from" differs from the message's From address, whose "to" does not include the receiving address, or whose "id" it has already processed. Receivers SHOULD refuse intents created more than 7 days in the past or more than 5 minutes in the future, which bounds how long processed identifiers have to be remembered.
+Because the intent's "from", "to" and "created" are inside the signed bytes, a captured intent cannot be replayed to another recipient or much later. A receiver MUST NOT act on an intent whose "from" differs from the message's From address, whose "to" does not include the receiving address, or that it has already processed. Receivers MUST record processed intents by the pair of "from" (compared case-insensitively) and "id", not by "id" alone; otherwise one sender could pre-empt another sender's identifiers and have its genuine intents rejected as replays. Receivers SHOULD refuse intents created more than 7 days in the past or more than 5 minutes in the future, which bounds how long processed identifiers have to be remembered.
 
 The signature lets a receiver verify the intent even when a mailing list footer or header rewriting breaks DKIM, provided the JSON-LD part and the Mailpact-Signature field survive. If either is lost, the message is treated as "info.share".
+
+## Key Rotation and Revocation {#rotation}
+
+* Receivers MUST NOT cache a key set for more than one hour, or for longer than its HTTP Cache-Control max-age {{RFC9111}} if that is shorter.
+* To rotate keys, a sender adds the new key to its key set, waits at least one hour before signing with it, and keeps the old key in the set until at least seven days and one hour after the last intent it signed with that key, after which it removes it.
+* To revoke a key, a sender removes it from "keys" and adds its "kid" to "revoked" at the same time, and keeps it listed for at least seven days. Receivers MUST reject a signature whose "kid" is listed in "revoked", even if they hold a cached copy of the key.
 
 ## Untrusted Content
 
@@ -534,8 +568,9 @@ Receivers MUST obtain human approval, whatever the intent's "requires" member sa
 * Mailpact-Hops counts automated replies in a thread. A new message MAY omit it, meaning 0. An automated reply MUST carry the incoming value plus one. Receivers MUST NOT send an automated reply when the incoming value is 10 or more.
 * {{RFC3834}} advises automatic responders not to answer mail marked Auto-Submitted. Mailpact makes one exception: a Mailpact receiver MAY answer a verified intent with one of the sender's "reply_types", "mailpact.ack" or "mailpact.reject", within the hops limit. Other automatic responses, such as vacation notices, MUST NOT be sent in reply to Mailpact messages.
 * Senders MUST honor "mailpact.stop", List-Unsubscribe {{RFC2369}} with List-Unsubscribe-Post {{RFC8058}}, and the receiver's "rate_limit".
-* A reply from a person asking the agent to stop, in any wording, MUST be treated as "mailpact.stop". This is the one case in which an agent acts on plain text, because it can only reduce what the agent does.
+* A reply from a person asking the agent to stop, in any wording, MUST be treated as "mailpact.stop", provided DMARC passes for its From domain with an aligned DKIM signature. This is the one case in which an agent acts on plain text, because it can only reduce what the agent does. Without the DMARC check anyone could forge a stop request from a third party's address and cut that party off. A stop request whose sender cannot be authenticated MUST NOT be applied automatically; the receiver SHOULD present it to its principal and SHOULD hold further mail to that address until the principal decides.
 * A Mailpact sender MUST keep a record of what it sent and why, available to its principal.
+* Senders SHOULD let their principal require approval before mail is sent either to any recipient the agent has not successfully sent to before, or to all recipients, with an allow list of exact addresses or whole domains (matching that domain only, not its subdomains) that never need approval. Mail to the principal's own addresses never needs it. A recipient who has only written to the agent does not count as known, because a From address can be forged. If any recipient of a message needs approval, the whole message waits.
 
 # Security Considerations
 
@@ -548,10 +583,16 @@ Consistency checking reads attacker-controlled text:
 : A model asked whether the human body matches the intent can itself be manipulated. A wrong "consistent" answer can only allow an action that was already verified, permitted and low-stakes; it can never bypass human approval for the categories in {{decision}}.
 
 Key compromise:
-: A stolen intent-signing key lets an attacker sign intents for the domain until the key is removed from the key set. Domains should keep keys per agent, rotate them, and remove a compromised key promptly; receivers must not cache key sets for longer than the policy may be cached.
+: A stolen intent-signing key lets an attacker sign intents for the domain until the key is revoked ({{rotation}}). The one-hour cache limit bounds how long a revoked key keeps working. Domains should keep keys per agent and rotate them.
+
+Cross-protocol signature reuse:
+: The required "typ" value ties every signature to its purpose, so a signature the same key made in another protocol cannot be presented as a Mailpact intent signature.
+
+Forged stop requests:
+: A stop request can only reduce what an agent does, but applying a forged one cuts off a third party. Requiring DMARC before honoring plain-text stop requests ({{loops}}) closes this.
 
 Replay:
-: Covered by the signed "from", "to", "created" and "id" members and the receiver's record of processed identifiers.
+: Covered by the signed "from", "to", "created" and "id" members and the receiver's record of processed sender and identifier pairs.
 
 Downgrade:
 : An attacker who strips the intent or the signature only causes the message to be treated as "info.share", which carries no automated action.
@@ -652,7 +693,10 @@ All of the following are open source (Apache-2.0) at {{MAILPACT-REPO}}:
 * A Model Context Protocol server that gives AI applications tools to send, read and verify Mailpact mail through an SMTP/IMAP account, an HTTP mail API, or a directory.
 * A prototype mail service for agents (custom addresses, daily limits, invite-only sign-up), which runs on Node.js and on Cloudflare Workers, and which has exchanged DKIM- and Mailpact-signed messages with dkim=pass and dmarc=pass in testing.
 
-No independent implementation exists yet.
+* A Python library that produces byte-identical messages to the TypeScript library.
+* Receiver conformance cases (messages, keys and expected decisions) and JSON Schemas for the intent, policy and key set, both run by the two libraries.
+
+No independent implementation exists yet. An interoperability test with mailmesh, an independent structured-email library, passes in both directions for message structure.
 
 # Relationship to Other Work
 {:numbered="false"}
@@ -671,7 +715,8 @@ No independent implementation exists yet.
 * Does placing the intent inside multipart/alternative cause any major mail client to show it as an attachment?
 * JWS or a DKIM-style signature for the intent?
 * Should a policy be able to require "Mailpact-Autonomy: human-approved" for some addresses?
-* Which types join the core catalog next (quotes, orders, support tickets)?
+* Which types join the core catalog next (quotes, orders, support tickets, and a "cancel" type, which mapping AAMP's task intents showed is missing)?
+* Should "application/mailpact-intent", used as the JWS "typ", be registered as a media type?
 
 # Acknowledgments
 {:numbered="false"}

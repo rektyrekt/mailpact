@@ -21,6 +21,19 @@ from cryptography.hazmat.primitives.asymmetric.utils import decode_dss_signature
 #: Algorithms a Mailpact receiver accepts. No "none", no shared-secret MACs.
 ALLOWED_ALGORITHMS: tuple[str, ...] = ("EdDSA", "Ed25519", "ES256")
 DEFAULT_ALGORITHM = "EdDSA"
+#: The JWS "typ" every Mailpact intent signature carries (RFC 8725 section 3.11, explicit
+#: typing). Receivers refuse any other value, so a signature the same key made for some
+#: other purpose can't be passed off as a signed intent, and the reverse.
+INTENT_JWS_TYP = "mailpact-intent"
+
+
+def is_intent_typ(typ: object) -> bool:
+    """RFC 7515 4.1.9: "typ" is compared case-insensitively, and "application/" may be left off."""
+    if not isinstance(typ, str):
+        return False
+    t = typ.lower()
+    return t in (INTENT_JWS_TYP, f"application/{INTENT_JWS_TYP}")
+
 
 JWK = dict[str, Any]
 PrivateKey = ed25519.Ed25519PrivateKey | ec.EllipticCurvePrivateKey | Mapping[str, Any]
@@ -86,7 +99,7 @@ def sign_intent(data: bytes, key: SigningKey) -> str:
     if not key.kid:
         raise ValueError("A signing key needs a kid")
     priv = _private_from_jwk(key.private_key) if isinstance(key.private_key, Mapping) else key.private_key
-    protected = b64url_encode(json.dumps({"alg": alg, "kid": key.kid}, separators=(",", ":")).encode("utf-8"))
+    protected = b64url_encode(json.dumps({"alg": alg, "kid": key.kid, "typ": INTENT_JWS_TYP}, separators=(",", ":")).encode("utf-8"))
     signing_input = f"{protected}.{b64url_encode(data)}".encode("ascii")
     if alg in ("EdDSA", "Ed25519"):
         if not isinstance(priv, ed25519.Ed25519PrivateKey):
@@ -100,7 +113,7 @@ def sign_intent(data: bytes, key: SigningKey) -> str:
     return f"{protected}..{b64url_encode(sig)}"
 
 
-SignatureStatus = Literal["valid", "missing", "malformed", "unknown-key", "invalid"]
+SignatureStatus = Literal["valid", "missing", "malformed", "unknown-key", "revoked", "invalid"]
 
 
 @dataclass
@@ -145,6 +158,10 @@ def verify_intent_signature(header: str | None, data: bytes, keys: KeySource) ->
         return SignatureResult("malformed", alg=alg, error="protected header has no kid")
     if "crit" in ph:
         return SignatureResult("malformed", kid, alg, "crit header parameters are not supported")
+    if not is_intent_typ(ph.get("typ")):
+        return SignatureResult("malformed", kid, alg, f'typ must be "{INTENT_JWS_TYP}"')
+    if not callable(keys) and isinstance(keys.get("revoked"), list) and kid in keys["revoked"]:
+        return SignatureResult("revoked", kid, alg, f"key {kid} has been revoked by the sender's domain")
     if alg not in ALLOWED_ALGORITHMS:
         return SignatureResult("malformed", kid, alg, f'"alg" (Algorithm) Header Parameter value not allowed: {alg}')
     try:
@@ -176,16 +193,27 @@ def validate_keys_file(obj: object) -> tuple[bool, list[str]]:
     if not isinstance(obj, Mapping) or not isinstance(obj.get("keys"), list):
         return False, ["keys file must be an object with a keys array"]
     errors: list[str] = []
+    kids: set[str] = set()
     for i, key in enumerate(obj["keys"]):
         if not isinstance(key, Mapping):
             errors.append(f"keys[{i}] must be an object")
             continue
         if not isinstance(key.get("kid"), str) or not key["kid"]:
             errors.append(f"keys[{i}] needs a kid")
+        elif key["kid"] in kids:
+            errors.append(f"keys[{i}]: kid {key['kid']} is listed twice")
+        else:
+            kids.add(key["kid"])
         if not isinstance(key.get("kty"), str):
             errors.append(f"keys[{i}] needs a kty")
         if "d" in key:
             errors.append(f"keys[{i}] contains private key material (d)")
+    if "revoked" in obj:
+        revoked = obj["revoked"]
+        if not isinstance(revoked, list) or not all(isinstance(r, str) and r for r in revoked):
+            errors.append("revoked must be a list of key ids")
+        else:
+            errors += [f"kid {r} is both published and revoked" for r in revoked if r in kids]
     return not errors, errors
 
 
@@ -208,9 +236,16 @@ def generate_signing_key(kid: str) -> GeneratedKey:
     return GeneratedKey(SigningKey(priv, kid, "EdDSA"), private_jwk, public_jwk)
 
 
-def build_keys_file(public_jwks: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
-    """Build a mailpact-keys.json document from public JWKs."""
+def build_keys_file(public_jwks: Sequence[Mapping[str, Any]], revoked: Sequence[str] = ()) -> dict[str, Any]:
+    """Build a mailpact-keys.json document from public JWKs. ``revoked`` lists key ids that
+    must no longer be trusted (see the spec's key rotation and revocation rules)."""
     for k in public_jwks:
         if "d" in k:
             raise ValueError("Refusing to publish a private key")
-    return {"mailpact": "0.1", "keys": [dict(k) for k in public_jwks]}
+    file: dict[str, Any] = {"mailpact": "0.1", "keys": [dict(k) for k in public_jwks]}
+    if revoked:
+        file["revoked"] = list(dict.fromkeys(revoked))
+    ok, errors = validate_keys_file(file)
+    if not ok:
+        raise ValueError("; ".join(errors))
+    return file

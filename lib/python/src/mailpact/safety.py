@@ -188,9 +188,16 @@ def is_stop_request(text: str | None, extra: Callable[[str], bool] | None = None
 # Replay protection
 
 
+def replay_key(sender: str, id: str) -> str:
+    """The key a receiver remembers for replay protection: the sender's address plus the
+    intent id. Keying on the id alone would let one sender "use up" another sender's ids in
+    advance, so their real intents were refused as replays."""
+    return f"{sender.strip().lower()} {id}"
+
+
 class ReplayStore(Protocol):
     def check_and_record(self, id: str, expires_at: float) -> bool:
-        """Returns True if the id was new and has now been recorded."""
+        """Returns True if the key (see replay_key) was new and has now been recorded."""
         ...
 
 
@@ -298,15 +305,24 @@ def evaluate_incoming(
     t = now()
     reasons: list[str] = []
 
-    # 0. Stop requests from people, in any wording, checked first and without
-    # verification, because stopping can only reduce what the agent does.
+    from_addr = msg.from_.address if msg.from_ else ""
+    results = read_authentication_results(msg.headers, auth) if isinstance(auth, str) else auth
+
+    # 0. Stop requests from people, in any wording. Checked before the intent, since
+    # stopping can only reduce what the agent does. But the From address must be genuine
+    # (DMARC pass with an aligned DKIM signature): otherwise anyone could forge "STOP"
+    # from someone else's address and cut that person off. An unproven stop request
+    # goes to the agent's person instead of being applied silently.
     if not msg.disclosure.is_agent and is_stop_request(msg.text, stop_detector):
-        return Decision("stop", "mailpact.stop", Checks(CheckResult(False, ["plain-text stop request"])), ["a person asked the agent to stop"])
+        if from_addr and sender_authenticated(results, from_addr):
+            return Decision("stop", "mailpact.stop", Checks(CheckResult(True)), ["a person asked the agent to stop"])
+        why = "a reply asks the agent to stop, but DKIM/DMARC did not prove it came from the From address"
+        return Decision(
+            "ask-human", "mailpact.stop", Checks(CheckResult(False, [why])), [why, "a person should confirm before the address is added to the stop list"]
+        )
 
     # 1. Verified?
     verified: list[str] = []
-    from_addr = msg.from_.address if msg.from_ else ""
-    results = read_authentication_results(msg.headers, auth) if isinstance(auth, str) else auth
     if not sender_authenticated(results, from_addr):
         verified.append("DKIM/DMARC did not pass with alignment to the From domain")
     if msg.disclosure.is_agent:
@@ -314,7 +330,8 @@ def evaluate_incoming(
         if not cov.ok:
             verified.append("DKIM signature does not cover: " + ", ".join(cov.missing))
     found_keys = keys
-    if found_keys is None and keys_for_domain is not None and from_addr:
+    # Only look keys up when there is a signed part to check, so plain mail causes no web requests.
+    if found_keys is None and keys_for_domain is not None and from_addr and msg.intent_part is not None:
         try:
             found_keys = keys_for_domain(domain_of(from_addr))
         except Exception:  # noqa: BLE001 - a failed lookup only means "no keys"
@@ -335,7 +352,7 @@ def evaluate_incoming(
         if intent.get("expires") and parse_rfc3339(intent["expires"]).timestamp() <= t:
             verified.append("intent has expired")
     if not verified and intent is not None:
-        if not replay_store.check_and_record(intent["id"], created + max_age):
+        if not replay_store.check_and_record(replay_key(intent["from"], intent["id"]), created + max_age):
             verified.append("intent id was already processed (replay)")
     if verified or intent is None:
         if msg.intent_part is None:

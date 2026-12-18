@@ -121,12 +121,16 @@ export async function checkDomain(domain: string, deps: DomainCheckDeps = {}, dk
     if (!rec) {
       items.push({ name: "Mailpact DNS", ok: false, advice: `Add TXT ${DNS_LABEL}.${d} "v=${DNS_VERSION}; policy=https://${d}${WELL_KNOWN_PATH}".` });
     } else {
-      items.push({ name: "Mailpact DNS", ok: true, found: rec.policy });
-      try {
-        const { policy } = await fetchPolicy(rec.policy, deps.fetch ? { fetch: deps.fetch } : {});
-        items.push({ name: "Mailpact policy", ok: true, found: `accepts_agent_mail=${policy.accepts_agent_mail}, keys=${policy.keys ?? "none"}` });
-      } catch (e) {
-        items.push({ name: "Mailpact policy", ok: false, advice: (e as Error).message });
+      items.push({ name: "Mailpact DNS", ok: true, found: [rec.policy && `policy=${rec.policy}`, rec.keys && `keys=${rec.keys}`].filter(Boolean).join("; ") });
+      if (rec.policy) {
+        try {
+          const { policy } = await fetchPolicy(rec.policy, deps.fetch ? { fetch: deps.fetch } : {});
+          items.push({ name: "Mailpact policy", ok: true, found: `accepts_agent_mail=${policy.accepts_agent_mail}, keys=${policy.keys ?? "none"}` });
+        } catch (e) {
+          items.push({ name: "Mailpact policy", ok: false, advice: (e as Error).message });
+        }
+      } else {
+        items.push({ name: "Mailpact policy", ok: true, found: "none (send-only: this domain publishes signing keys but doesn't take agent mail)" });
       }
     }
   } catch (e) {

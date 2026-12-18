@@ -1,0 +1,75 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://w3id.org/mailpact/ns/0.1/keys.schema.json",
+  "title": "Mailpact keys file, mailpact-keys.json (v0.1)",
+  "description": "A JSON Web Key Set (RFC 7517) of the PUBLIC keys a domain signs intents with, plus the key ids it has revoked. A schema can't check that key ids are unique or that no key id is both published and revoked; receivers check that too.",
+  "type": "object",
+  "required": [
+    "keys"
+  ],
+  "properties": {
+    "mailpact": {
+      "type": "string"
+    },
+    "keys": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "kty",
+          "kid"
+        ],
+        "properties": {
+          "kty": {
+            "enum": [
+              "OKP",
+              "EC"
+            ]
+          },
+          "kid": {
+            "type": "string",
+            "minLength": 1
+          },
+          "crv": {
+            "enum": [
+              "Ed25519",
+              "P-256"
+            ]
+          },
+          "alg": {
+            "enum": [
+              "EdDSA",
+              "Ed25519",
+              "ES256"
+            ]
+          },
+          "use": {
+            "const": "sig"
+          },
+          "x": {
+            "type": "string"
+          },
+          "y": {
+            "type": "string"
+          },
+          "d": false,
+          "p": false,
+          "q": false,
+          "dp": false,
+          "dq": false,
+          "qi": false,
+          "k": false
+        },
+        "description": "A public key. Private parts (d, p, q, dp, dq, qi) and shared secrets (k) must never be published."
+      }
+    },
+    "revoked": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "minLength": 1
+      },
+      "description": "Key ids that must no longer be trusted, for example after a leak."
+    }
+  }
+}

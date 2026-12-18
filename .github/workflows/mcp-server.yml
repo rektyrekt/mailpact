@@ -37,3 +37,6 @@ jobs:
         run: npm test
       - working-directory: mcp-server
         run: npm run build
+      - name: Offline demo (two agents, real signatures, no network)
+        working-directory: mcp-server
+        run: node dist/cli.js demo

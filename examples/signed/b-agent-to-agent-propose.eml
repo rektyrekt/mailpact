@@ -7,9 +7,9 @@ Agent-of: Dana Ruiz <dana@acme.example>
 Mailpact-Version: 0.1
 Mailpact-Autonomy: autonomous
 Auto-Submitted: auto-generated
-Mailpact-Signature: eyJhbGciOiJFZERTQSIsImtpZCI6ImFjbWUtMjAyNiJ9..y03PxjL4JT
- nTm93zaWqm9NrIFsCK15EWwYBBiymgmPK6U7TSKSimJSxaDM_qBTybzmlksCYv3bCDakyHgysyB
- g
+Mailpact-Signature: eyJhbGciOiJFZERTQSIsImtpZCI6ImFjbWUtMjAyNiIsInR5cCI6Im1h
+ aWxwYWN0LWludGVudCJ9..5CGY3P-z3dDq13Ggm-F9hmZDJqzji1SN3rEendm4lxAhruWl62YK5
+ feHTmrc6j7fsjrfipcTtTQ2GEgihHHWBA
 MIME-Version: 1.0
 Content-Type: multipart/alternative; boundary="mp-alt-6cf52c5b9a4cb715"
 

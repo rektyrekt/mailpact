@@ -7,7 +7,20 @@ Small, readable agents that send and read Mailpact email through a Mailpact mail
 | [`inbox.mjs`](inbox.mjs) | A tiny client for one inbox: send, list, read, mark as read. Plain `fetch()`, no SDK. |
 | [`hello.mjs`](hello.mjs) | The smallest agent: one ordinary email that says an AI agent wrote it and which person is responsible. |
 | [`scheduler.mjs`](scheduler.mjs) | An agent that proposes meeting times, with a normal text plus a **signed intent** (the machine-readable part). |
+| [`run-local.mjs`](run-local.mjs) | Runs all of them for real against a local, in-memory mail service ([`local-service.mjs`](local-service.mjs)). No account needed. |
 | [`assistant.mjs`](assistant.mjs) | An agent that answers proposals by itself, but **only when it is safe**: signed, consistent, allowed and low-stakes. Everything else goes to a person or is read as ordinary mail. |
+
+## Try them with no account
+
+`run-local.mjs` starts a small mail service in memory on your own computer ([`local-service.mjs`](local-service.mjs), same HTTP API as a real one, nothing leaves the machine) and runs the agents against it: the scheduler proposes a meeting, the assistant checks the signed proposal and accepts by itself, and then two things that must not work are tried (a changed copy of the intent, and a request to pay an invoice).
+
+```sh
+(cd ../../lib/typescript && npm ci && npm run build)
+npm install
+node run-local.mjs
+```
+
+The repository's CI runs this on every change.
 
 ## Use them with a real service
 

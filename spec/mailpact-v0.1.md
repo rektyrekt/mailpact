@@ -1,6 +1,6 @@
 # Mailpact v0.1 Draft Spec
 
-Version 0.1 draft, December 8, 2026. Author: Rekt.
+Version 0.1 draft, December 8, 2026 (last updated December 18, 2026). Author: Rekt.
 
 ## Overview
 
@@ -154,7 +154,7 @@ The JSON-LD part MUST carry the MIME header `Content-Purpose: Machine-readable`,
 | requires | SHOULD | `none` or `human-approval` on the receiving side |
 | expires | MAY | After this time the intent should not be acted on |
 
-**Replay protection.** Because `from`, `to` and `created` sit inside the signed intent, a stolen intent cannot be re-sent to someone else or later. A receiver MUST NOT act on an intent whose `from` differs from the message's From address, whose `to` does not include the receiving address, or whose `id` it has already processed.
+**Replay protection.** Because `from`, `to` and `created` sit inside the signed intent, a stolen intent cannot be re-sent to someone else or later. A receiver MUST NOT act on an intent whose `from` differs from the message's From address, whose `to` does not include the receiving address, or that it has already processed. Receivers MUST remember processed intents by the pair of sender address (`from`, compared case-insensitively) and `id`, not by `id` alone, so that one sender cannot use up another sender's ids in advance and get their real intents refused as replays.
 
 Receivers SHOULD refuse intents whose `created` time is more than 7 days in the past or more than 5 minutes in the future. That way a receiver only has to remember processed ids for 7 days.
 
@@ -186,7 +186,24 @@ A domain publishes one DNS TXT record and one JSON policy file, so a sending age
 _mailpact.acme.example.  TXT  "v=MAILPACT1; policy=https://acme.example/.well-known/mailpact.json"
 ```
 
-No record means the domain has not opted in. Senders MAY still send Mailpact-Disclose mail to such domains but SHOULD treat the recipient as a human.
+The record holds `v=MAILPACT1` first, then at least one of two tags, each an HTTPS URL:
+
+| Tag | Meaning |
+| --- | --- |
+| `policy` | Where the domain's policy file is: what agent mail it accepts |
+| `keys` | Where the domain's `mailpact-keys.json` is: the keys its agents sign intents with |
+
+No record, or a record without `policy`, means the domain has not opted in to receiving agent mail. Senders MAY still send Mailpact-Disclose mail to such domains but SHOULD treat the recipient as a human.
+
+**Send-only domains.** A domain whose agents send signed intents but don't take agent mail (for example a company whose agent only sends invoices) still has to publish its keys. It can do that in either of two ways:
+
+```
+_mailpact.billing.example.  TXT  "v=MAILPACT1; keys=https://billing.example/.well-known/mailpact-keys.json"
+```
+
+or, with no DNS record at all, by serving the keys file at `https://<domain>/.well-known/mailpact-keys.json`. The `keys` URL may be on another host, so a mail service can publish keys for its customers' domains.
+
+To find a sender domain's keys, receivers look in this order and use the first that exists: the `keys` tag of the DNS record, then the `keys` field of the policy file, then `https://<domain>/.well-known/mailpact-keys.json`. If the DNS record or policy names a keys URL, it MUST work; only the last, well-known guess may be missing. Receivers SHOULD only look keys up for messages that carry an intent part, so ordinary mail causes no web requests. This follows the model of DKIM, which publishes keys under the sender's domain, and of MTA-STS, which pairs a DNS record with an HTTPS file. The IETF structured-email trust draft ([draft-ietf-sml-trust-02](https://datatracker.ietf.org/doc/draft-ietf-sml-trust/02/)) names JWS but does not say how to find keys, so Mailpact defines it here.
 
 **Policy file**
 
@@ -220,11 +237,21 @@ A Mailpact receiver treats every incoming message as untrusted data, acts only o
 
 - The sending domain MUST pass DKIM, SPF and DMARC alignment. Mailpact adds nothing to those.
 - Mailpact-Structured senders MUST also sign the intent part as a detached JWS (RFC 7515), placed in a `Mailpact-Signature` header. The signature covers the exact bytes of the intent part once its transfer encoding is removed. Receivers MUST verify those bytes before parsing them as JSON, so nothing has to be re-formatted before checking.
-- The signing key is listed in the domain's `mailpact-keys.json`.
-- `mailpact-keys.json` is a JSON Web Key Set (RFC 7517): `{"mailpact": "0.1", "keys": [...]}`. Each key carries a `kid` that the JWS header names, and the file MUST NOT hold private keys. Senders SHOULD use EdDSA with Ed25519 keys; receivers MUST refuse `none` and shared-secret algorithms.
+- The JWS protected header MUST contain `alg`, `kid` and `typ` with the value `mailpact-intent` (explicit typing, [RFC 8725](https://www.rfc-editor.org/rfc/rfc8725) section 3.11). Receivers MUST refuse a signature whose `typ` is missing or different, comparing it case-insensitively and allowing the long form `application/mailpact-intent`. This stops a signature that the same key made for some other purpose being passed off as a signed intent, and the reverse. Receivers MUST also refuse a protected header with `crit`.
+- The signing key is listed in the domain's `mailpact-keys.json`, found as described in Layer 3.
+- `mailpact-keys.json` is a JSON Web Key Set (RFC 7517): `{"mailpact": "0.1", "keys": [...], "revoked": [...]}`. Each key carries a `kid` that the JWS header names; a `kid` MUST NOT appear twice and MUST NOT be reused for a different key. The optional `revoked` list holds key ids that must no longer be trusted. The file MUST NOT hold private keys. Senders SHOULD use EdDSA with Ed25519 keys; receivers MUST refuse `none` and shared-secret algorithms.
 - Senders SHOULD send the intent part with `Content-Transfer-Encoding: base64`, so relays that change line endings do not change the signed bytes.
 - This lets a receiver verify the intent when mailing-list footers or header rewriting break DKIM, as long as the intent part and the `Mailpact-Signature` header survive. A forward that drops either loses the signature, and the intent falls back to `info.share`.
 - The IETF structured-email trust draft names both DKIM and JWS as ways to sign structured data, so this approach fits the IETF work.
+
+**Key rotation and revocation**
+
+Rotating means moving to a new signing key on a schedule. Revoking means withdrawing a key early, for example because it leaked.
+
+- Receivers MUST NOT cache a keys file for more than 1 hour, or less if its HTTP `Cache-Control: max-age` says so. That bounds how long a revoked key keeps working.
+- To rotate, a sender adds the new key to the keys file, waits at least 1 hour (so every receiver's cache has the new key), then starts signing with it. It keeps the old key in the file for at least 7 days and 1 hour after the last intent it signed, because receivers accept intents up to 7 days old, then removes it.
+- To revoke, a sender removes the key from `keys` and adds its `kid` to `revoked`, at once. Receivers MUST refuse any signature whose `kid` is in `revoked`, even if they still hold a cached copy of that key. Keep a revoked `kid` listed for at least 7 days.
+- Every intent signed with a leaked key before it was revoked may be in other hands. Senders SHOULD tell the receivers they write to, and receivers MAY treat recent intents from that domain with extra care.
 
 **Protection against hidden instructions**
 
@@ -247,8 +274,17 @@ Receivers MUST require human approval before acting on any intent that would do 
 - `Mailpact-Hops` counts automated replies in a thread. A new message MAY omit it, which means 0. Every automated reply MUST carry the incoming value plus one. Receivers MUST NOT auto-reply once it reaches 10.
 - RFC 3834 says automatic responders SHOULD NOT answer mail marked `Auto-Submitted`. Mailpact makes one narrow exception: a Mailpact receiver MAY answer a verified intent with one of the types in its `reply_types`, within the hops limit. Vacation responders and other generic auto-replies still MUST NOT answer.
 - Senders MUST honor `mailpact.stop`, `List-Unsubscribe` (RFC 2369) with one-click `List-Unsubscribe-Post` (RFC 8058), and the receiver's `rate_limit`.
-- A reply from a person asking the agent to stop, in any wording, MUST be treated as `mailpact.stop`. This is the one case where an agent acts on plain text, because stopping can only reduce what it does.
+- A reply from a person asking the agent to stop, in any wording, MUST be treated as `mailpact.stop`. This is the one case where an agent acts on plain text, because stopping can only reduce what it does. But the reply MUST pass DMARC for its From domain (with an aligned DKIM signature) first: otherwise anyone could forge "STOP" from someone else's address and cut that person off. A stop request whose sender can't be proven MUST NOT be applied silently; the receiver SHOULD show it to its principal, who decides, and SHOULD hold further mail to that address until they do.
 - Every Mailpact sender MUST keep a log of what it sent and why, available to its principal.
+
+**Holding mail to new recipients**
+
+An agent that can email anyone can be talked into emailing the wrong person. Senders SHOULD let their principal choose to approve mail before it goes out, in one of two modes:
+
+- **New recipients only:** the first message to an address this agent has never successfully sent to waits for the principal. Someone who merely wrote to the agent first does not count as known, because a From address can be forged.
+- **All mail:** every message waits.
+
+In both modes, mail to the principal's own addresses never waits, and the principal MAY keep an allowed-recipients list of exact addresses (`sam@firm.example`) or whole domains (`firm.example`, which matches that exact domain and not its subdomains) that never wait. If any recipient of a message needs approval, the whole message waits. These rules are on top of the human-approval list above, which always applies.
 
 ## Worked examples
 
@@ -299,10 +335,11 @@ Mailpact ships as a public GitHub repository holding the spec, a reference libra
 **Repository contents**
 
 - `spec/`: this document in Markdown, under CC BY 4.0
-- `schemas/`: JSON Schemas for the intent object, policy file and keys file, plus the Mailpact JSON-LD context and vocabulary
+- `spec/schemas/`: JSON Schemas for the intent object, policy file and keys file (the JSON-LD context and vocabulary live in the separate mailpact-ns repository, served at https://w3id.org/mailpact/ns/0.1)
+- `spec/conformance/`: receiver test cases: real messages, keys, and the decision a receiver must reach for each
 - `lib/`: reference library (TypeScript first, in lib/typescript/; others such as Python later) to build, sign, parse and verify Mailpact messages, under Apache 2.0
 - `mcp-server/`: an MCP server exposing send, read and check-policy tools, so any MCP-capable agent can use Mailpact
-- `conformance/`: test messages and a validator for each conformance level
+- `docs/interop.md`: tested interoperability with other projects (mailmesh) and a mapping of AAMP's task intents
 
 **Roadmap**
 
@@ -328,9 +365,9 @@ Mailpact sits closest to the IETF structured-email (SML) drafts and to Lark's AA
 | [draft-backer-sml-action-requests](https://datatracker.ietf.org/meeting/127/materials/slides-127-sml-structured-action-requests-00) | Schema.org Action with owner, due date and status, for structured replies | Overlaps `action.request` and `task.status`. Its author disclosed a pending US patent application, so check terms before borrowing from it |
 | [draft-rapp-ammp](https://datatracker.ietf.org/doc/draft-rapp-ammp/00/) | Runtime that mediates an agent's mail; signs agent-to-agent messages with Ed25519 in one header and verifies exact bytes before parsing | Layer 4 adopts the same verify-before-parsing rule |
 | [draft-drake-email-hardware-attestation](https://datatracker.ietf.org/doc/draft-drake-email-hardware-attestation/) | Hardware-Attestation header proving which device sent a message | Candidate for stronger agent identity (open question) |
-| [AAMP](https://github.com/larksuite/aamp) (Lark, MIT) | Task intents (`task.dispatch`, `task.ack`, `task.result`) in X-AAMP-\* headers, discovery at /.well-known/aamp, JMAP sync | Closest peer project. Mailpact differs by putting intents in a signed body part and by covering agent-to-human mail. Mapping AAMP task types to Mailpact types would help both |
+| [AAMP](https://github.com/larksuite/aamp) (Lark, MIT) | Task intents (`task.dispatch`, `task.ack`, `task.result`) in X-AAMP-\* headers, discovery at /.well-known/aamp, JMAP sync | Closest peer project. Mailpact differs by putting intents in a signed body part and by covering agent-to-human mail. Five of AAMP's task intents map onto Mailpact types (see `docs/interop.md`; a mapping on paper, not yet tested against AAMP code) |
 | [PAIX](https://paix.email/) (MIT) | Open email protocol for people and agents; email-based identity, upgrade to API, MCP or A2A when both sides support it | Same goals; wire format not yet compared |
-| [mailmesh](https://pypi.org/project/mailmesh/) | Python library implementing the SML draft, with an MCP server | Shows SML-style agent mail works today; a good interoperability test partner |
+| [mailmesh](https://pypi.org/project/mailmesh/) | Python library implementing the SML draft, with an MCP server | Interoperability tested both ways in CI: mailmesh finds Mailpact intents, and Mailpact reads mailmesh messages as unsigned information |
 | [ADMP](https://github.com/dundas/agentdispatch) (MIT) | HTTP inbox service for agents with Ed25519-signed messages and an email bridge | Different transport; no conflict |
 | [ASMTP](https://www.asmtp.net/) | Server-held agent mailboxes over HTTP and WebSocket | Different transport; no conflict |
 
@@ -341,7 +378,7 @@ Mailpact sits closest to the IETF structured-email (SML) drafts and to Lark's AA
 - [ ] How should an agent prove it belongs to its principal beyond the Agent-of header? Candidates include the SAIP and hardware-attestation Internet-Drafts.
 - [ ] Which extra intent types should join the core catalog first? Likely candidates are quotes, orders and support tickets.
 - [ ] Should a receiver's policy be able to require `Mailpact-Autonomy: human-approved` for certain addresses?
-- [ ] Should Mailpact map its types to AAMP's `task.*` intents so the two can talk to each other?
+- [x] Should Mailpact map its types to AAMP's `task.*` intents? Done on paper in `docs/interop.md`: dispatch, ack, help-needed and result map onto existing types. Open: whether `task.cancel` should join the core catalog.
 
 ## Sources
 

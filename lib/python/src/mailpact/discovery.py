@@ -2,7 +2,9 @@
 
     _mailpact.<domain> TXT "v=MAILPACT1; policy=https://<domain>/.well-known/mailpact.json"
 
-and a JSON policy file saying what agent mail it accepts.
+and a JSON policy file saying what agent mail it accepts. A domain that only sends
+can publish just its signing keys: "v=MAILPACT1; keys=https://..." in DNS, or a file at
+https://<domain>/.well-known/mailpact-keys.json.
 """
 
 from __future__ import annotations
@@ -24,6 +26,10 @@ from .signature import validate_keys_file
 DNS_LABEL = "_mailpact"
 DNS_VERSION = "MAILPACT1"
 WELL_KNOWN_PATH = "/.well-known/mailpact.json"
+#: Where a domain's signing keys are looked for when neither DNS nor its policy names a keys URL.
+WELL_KNOWN_KEYS_PATH = "/.well-known/mailpact-keys.json"
+#: Keys files may be cached for at most 1 hour, so a revoked key stops working quickly.
+MAX_KEYS_CACHE_SECONDS = 60 * 60
 #: Policies may be cached for at most 24 hours.
 MAX_POLICY_CACHE_SECONDS = 24 * 60 * 60
 MAX_DOCUMENT_BYTES = 64 * 1024
@@ -45,10 +51,13 @@ Fetcher = Callable[[str, float, int], FetchResponse]
 
 @dataclass
 class DnsRecord:
-    policy: str
+    #: HTTPS URL of the policy file. None for a send-only domain.
+    policy: str | None
     #: All tags, including unknown ones (kept for forward compatibility).
     tags: dict[str, str]
     version: str = DNS_VERSION
+    #: HTTPS URL of mailpact-keys.json.
+    keys: str | None = None
 
 
 def is_https_url(u: object) -> bool:
@@ -73,10 +82,14 @@ def parse_dns_record(txt: str) -> DnsRecord | None:
     # Like DMARC, the version tag must come first.
     if not pieces or not pieces[0].lower().startswith("v=") or tags.get("v") != DNS_VERSION:
         return None
-    policy = tags.get("policy")
-    if not policy or not is_https_url(policy):
+    # At least one of policy (what this domain accepts) and keys (how to check what it signs).
+    policy = tags.get("policy") or None
+    keys = tags.get("keys") or None
+    if not policy and not keys:
         return None
-    return DnsRecord(policy, tags)
+    if (policy is not None and not is_https_url(policy)) or (keys is not None and not is_https_url(keys)):
+        return None
+    return DnsRecord(policy, tags, keys=keys)
 
 
 def default_resolve_txt(name: str) -> list[list[str]]:
@@ -191,18 +204,22 @@ def fetch_policy(url: str, opts: DiscoveryOptions | None = None) -> tuple[dict[s
 
 
 def fetch_keys(url: str, opts: DiscoveryOptions | None = None) -> dict[str, Any]:
-    data, _ = _fetch_json(url, opts or DiscoveryOptions())
+    return _fetch_keys_with_age(url, opts or DiscoveryOptions())[0]
+
+
+def _fetch_keys_with_age(url: str, opts: DiscoveryOptions) -> tuple[dict[str, Any], float | None]:
+    data, max_age = _fetch_json(url, opts)
     ok, errors = validate_keys_file(data)
     if not ok:
         raise ValueError(f"Invalid mailpact-keys.json at {url}: " + "; ".join(errors))
-    return dict(data)
+    return dict(data), max_age
 
 
 @dataclass
 class DiscoveryResult:
     domain: str
     record: DnsRecord | None
-    #: None when the domain has not opted in.
+    #: None when the domain has not opted in to receiving agent mail (no record, or a send-only record).
     policy: dict[str, Any] | None
     fetched_at: float
     expires_at: float
@@ -215,6 +232,8 @@ def discover(domain: str, opts: DiscoveryOptions | None = None, *, now: float | 
     record = lookup_dns_record(domain, o.resolve_txt)
     if record is None:
         return DiscoveryResult(domain, None, None, t, t + life)
+    if record.policy is None:
+        return DiscoveryResult(domain, record, None, t, t + life)
     policy, max_age = fetch_policy(record.policy, o)
     return DiscoveryResult(domain, record, policy, t, t + min(life, max_age if max_age is not None else life))
 
@@ -333,21 +352,41 @@ class MemoryRateLimiter:
         self._log.setdefault(self._key(sender, recipient_domain), []).append(self._now())
 
 
-def keys_from_discovery(cache: PolicyCache, opts: DiscoveryOptions | None = None) -> Callable[[str], dict[str, Any] | None]:
-    """Make a key lookup for evaluate_incoming: finds the sender domain's policy,
-    then fetches its mailpact-keys.json. Keys are cached as long as the policy."""
-    key_cache: dict[str, tuple[dict[str, Any], float]] = {}
+def keys_url_for(d: DiscoveryResult) -> tuple[str, Literal["dns", "policy", "well-known"]]:
+    """Where to fetch a domain's signing keys, in the spec's order: the keys= tag of its DNS
+    record, then the policy's "keys", then https://<domain>/.well-known/mailpact-keys.json."""
+    if d.record is not None and d.record.keys:
+        return d.record.keys, "dns"
+    if d.policy and d.policy.get("keys"):
+        return str(d.policy["keys"]), "policy"
+    return f"https://{d.domain}{WELL_KNOWN_KEYS_PATH}", "well-known"
+
+
+def keys_from_discovery(
+    cache: PolicyCache, opts: DiscoveryOptions | None = None, *, now: Callable[[], float] = time.time
+) -> Callable[[str], dict[str, Any] | None]:
+    """Make a key lookup for evaluate_incoming: finds the sender domain's keys URL (DNS keys=
+    tag, policy "keys", or the well-known path) and fetches mailpact-keys.json. Keys are cached
+    for at most 1 hour (less if the server's Cache-Control says so), so revocations take effect
+    quickly. A domain with no keys file anywhere gives None."""
+    key_cache: dict[str, tuple[dict[str, Any] | None, float]] = {}
 
     def lookup(domain: str) -> dict[str, Any] | None:
         d = cache.get(domain)
-        url = (d.policy or {}).get("keys")
-        if not url:
-            return None
+        url, source = keys_url_for(d)
         hit = key_cache.get(url)
-        if hit and hit[1] == d.expires_at:
+        if hit and hit[1] > now():
             return hit[0]
-        keys = fetch_keys(url, opts or cache.opts)
-        key_cache[url] = (keys, d.expires_at)
+        keys: dict[str, Any] | None
+        max_age: float | None = None
+        try:
+            keys, max_age = _fetch_keys_with_age(url, opts or cache.opts)
+        except Exception:
+            # Only the well-known guess may be missing; a URL the domain named must work.
+            if source != "well-known":
+                raise
+            keys = None
+        key_cache[url] = (keys, now() + min(MAX_KEYS_CACHE_SECONDS, max_age if max_age is not None else MAX_KEYS_CACHE_SECONDS))
         return keys
 
     return lookup

@@ -1,6 +1,6 @@
 {
   "name": "mailpact",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "Reference library for Mailpact: compose, sign, parse and verify email that both people and AI agents can trust.",
   "license": "Apache-2.0",
   "type": "module",
@@ -24,7 +24,8 @@
     "build": "tsc -p tsconfig.build.json",
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "test": "vitest run",
-    "examples": "npm run build && node scripts/make-signed-examples.mjs"
+    "examples": "npm run build && node scripts/make-signed-examples.mjs",
+    "conformance": "npm run build && node scripts/make-conformance.mjs"
   },
   "repository": {
     "type": "git",
@@ -44,6 +45,7 @@
   },
   "devDependencies": {
     "@types/node": "^22.20.8",
+    "ajv": "^8.20.0",
     "typescript": "^7.1.2",
     "vitest": "^5.1.2"
   }

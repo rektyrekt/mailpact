@@ -1,0 +1,13 @@
+{
+  "mailpact": "0.1",
+  "keys": [
+    {
+      "crv": "Ed25519",
+      "x": "CgEuJ6E4oedt0hR3QQzSqdkrcyctLmQxH0VAjeWmdfo",
+      "kty": "OKP",
+      "kid": "globex-2026",
+      "alg": "EdDSA",
+      "use": "sig"
+    }
+  ]
+}

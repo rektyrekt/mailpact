@@ -3,9 +3,9 @@ name: Python library
 on:
   push:
     branches: [main]
-    paths: ["lib/python/**", "lib/typescript/**", "examples/**", ".github/workflows/lib-python.yml"]
+    paths: ["lib/python/**", "lib/typescript/**", "spec/conformance/**", "spec/schemas/**", "examples/**", ".github/workflows/lib-python.yml"]
   pull_request:
-    paths: ["lib/python/**", "lib/typescript/**", "examples/**", ".github/workflows/lib-python.yml"]
+    paths: ["lib/python/**", "lib/typescript/**", "spec/conformance/**", "spec/schemas/**", "examples/**", ".github/workflows/lib-python.yml"]
 
 permissions:
   contents: read
@@ -53,3 +53,17 @@ jobs:
         run: |
           pip install -e ".[test]"
           pytest -q tests/test_interop.py
+
+  # Real interop with mailmesh (another structured-email library, Apache-2.0), pinned.
+  interop-mailmesh:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: lib/python
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.13"
+      - run: pip install -e ".[test]" "mailmesh==0.2.1"
+      - run: pytest -q -rs tests/test_interop_mailmesh.py

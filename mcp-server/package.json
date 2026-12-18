@@ -1,6 +1,6 @@
 {
   "name": "mailpact-mcp",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "MCP server for Mailpact: lets any MCP-capable AI agent send, read and verify email that people and agents can both trust.",
   "license": "Apache-2.0",
   "type": "module",
@@ -28,7 +28,8 @@
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "test": "vitest run",
     "live-test": "npm run build && node scripts/live-test-ethereal.mjs",
-    "build:mcpb": "node scripts/build-mcpb.mjs"
+    "build:mcpb": "node scripts/build-mcpb.mjs",
+    "demo": "npm run build && node dist/cli.js demo"
   },
   "repository": {
     "type": "git",

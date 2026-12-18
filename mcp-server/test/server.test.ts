@@ -1,3 +1,4 @@
+import { prepareConfig } from "../src/config.js";
 import { copyFileSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { parseMessage } from "mailpact";
@@ -280,6 +281,53 @@ describe("stop requests and limits", () => {
     expect(blocked.data.reasons.join(" ")).toContain("stop");
     const check = await alice.call("mailpact_check_recipient", { address: "pat@people.example" });
     expect(check.data.mode).toBe("refuse");
+  });
+
+  it("does not let a forged STOP cut someone off: a person decides", async () => {
+    const alice = await makeAgent({ address: "alice@acme.example", domain: "acme.example" });
+    await alice.call("mailpact_send", { ...propose, to: ["pat@people.example"], intent: undefined });
+    // Signed by attacker.example, not people.example: DMARC for the From domain didn't pass.
+    const id = receiveRaw(
+      alice,
+      "forged-stop.eml",
+      "From: Pat <pat@people.example>\r\nTo: alice@acme.example\r\nSubject: Re: Intro\r\nMessage-ID: <f1@attacker.example>\r\nDate: Wed, 09 Dec 2026 10:00:00 +0000\r\nContent-Type: text/plain; charset=utf-8\r\n\r\nSTOP\r\n",
+      "attacker.example",
+    );
+    const read = await alice.call("mailpact_read", { message_id: id });
+    expect(read.data.action).toBe("ask-human");
+    expect(read.data.effective_type).toBe("mailpact.stop");
+    expect(read.data.what_you_may_do).toContain("couldn't be proven");
+    const approvalId = read.data.approval_id as string;
+    expect(alice.state.approval(approvalId)?.kind).toBe("stop");
+    // Not on the stop list, but further mail waits for the person.
+    expect(alice.state.has("pat@people.example")).toBe(false);
+    const held = await alice.call("mailpact_send", { ...propose, to: ["pat@people.example"], intent: undefined });
+    expect(held.data.needs_approval).toBe(true);
+    expect(held.data.flagged.join(" ")).toContain("may have asked to stop");
+    // The person approves the stop (as `mailpact-mcp approve` does): now it is a real stop.
+    alice.state.updateApproval(approvalId, { status: "approved", decidedBy: "cli" });
+    expect(alice.state.has("pat@people.example")).toBe(true);
+    const blocked = await alice.call("mailpact_send", { ...propose, to: ["pat@people.example"], intent: undefined });
+    expect(blocked.isError).toBe(true);
+  });
+
+  it("can hold the first email to anyone new, with an allowed-recipients list", async () => {
+    const alice = await makeAgent({ address: "alice@acme.example", domain: "acme.example", config: { sending: { hold: "new_recipients", allow: ["friends.example"] } } });
+    const plain = { ...propose, intent: undefined };
+    const first = await alice.call("mailpact_send", { ...plain, to: ["pat@people.example"] });
+    expect(first.data.needs_approval).toBe(true);
+    expect(first.data.flagged.join(" ")).toContain("first email to: pat@people.example");
+    // Allowed domains and the agent's own person go straight out.
+    expect((await alice.call("mailpact_send", { ...plain, to: ["kim@friends.example"] })).data.sent).toBe(true);
+    expect((await alice.call("mailpact_send", { ...plain, to: ["dana@acme.example"] })).data.sent).toBe(true);
+    // Once someone has been emailed (here: approved by the person), they are known.
+    alice.state.updateApproval(first.data.approval_id, { status: "approved", decidedBy: "cli" });
+    expect((await alice.call("mailpact_send_approved", { approval_id: first.data.approval_id })).data.sent).toBe(true);
+    expect((await alice.call("mailpact_send", { ...plain, to: ["pat@people.example"] })).data.sent).toBe(true);
+  });
+
+  it("refuses a bad allowed-recipients list", () => {
+    expect(() => prepareConfig({ address: "a@b.example", principals: ["d@b.example"], mailbox: { type: "directory", inbox: "i", outbox: "o" }, sending: { allow: ["not a domain"] } }, "/tmp")).toThrow(/sending.allow/);
   });
 
   it("says plainly when an ordinary email's sender is genuine", async () => {
