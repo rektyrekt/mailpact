@@ -57,6 +57,8 @@ export interface MailpactConfig {
     perDomainPerDay?: number;
     /** Most recipients on one message. Default 10. */
     maxRecipients?: number;
+    /** Most bytes of attachments on one message, all files together. Default 5 MB. */
+    maxAttachmentBytes?: number;
   };
   /**
    * How to check that the human body and the intent say the same thing.

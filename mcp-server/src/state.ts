@@ -7,6 +7,7 @@
  * needs no other storage.
  */
 import { appendFileSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import type { ResolvedAttachment } from "./attachments.js";
 import { join } from "node:path";
 import { randomUUID } from "node:crypto";
 import { type ApprovalCategory, type RateLimiter, type ReplayStore, type SendLogEntry, type StopList, domainOf } from "mailpact";
@@ -42,6 +43,10 @@ export interface PendingSend {
   };
   reason: string;
   replyTo?: string;
+  /** "markdown": also send a formatted (HTML) version made from text. */
+  format?: "plain" | "markdown";
+  /** Files, already read and checked, so an approved email goes out exactly as approved. */
+  attachments?: ResolvedAttachment[];
 }
 
 export interface Approval {

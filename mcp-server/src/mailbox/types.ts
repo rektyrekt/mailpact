@@ -58,6 +58,10 @@ export interface SendHints {
 export interface ListOptions {
   limit: number;
   unseenOnly: boolean;
+  /** Words to find in the sender, subject or message text (case-insensitive). */
+  query?: string;
+  /** Only messages older than the message with this id (paging back). */
+  before?: string;
 }
 
 export interface Mailbox {

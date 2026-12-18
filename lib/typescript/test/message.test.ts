@@ -260,3 +260,31 @@ describe("DKIM coverage counts only signatures that passed", () => {
     expect(cover("dkim=pass header.d=acme.example; dkim=pass header.d=acme.example").ok).toBe(true);
   });
 });
+
+describe("attachment file names", () => {
+  const base = {
+    from: "agent@acme.example",
+    to: ["bob@globex.example"],
+    subject: "Files",
+    agentOf: ["alice@acme.example"],
+    autonomy: "autonomous" as const,
+    text: "Two files attached.",
+  };
+
+  it("round-trips plain, non-English and very long names (RFC 2231)", async () => {
+    const names = ["report.pdf", "Café menu.pdf", `${"Résumé de l'année ".repeat(6)}.txt`];
+    const m = await composeMessage({
+      ...base,
+      attachments: names.map((filename) => ({ filename, contentType: "text/plain", content: "hello" })),
+    });
+    for (const line of m.raw.split("\r\n")) expect(line.length).toBeLessThanOrEqual(998);
+    const parsed = parseMessage(m.raw);
+    expect(parsed.attachments.map((a) => a.filename)).toEqual(names);
+  });
+
+  it("refuses a content type that could add header lines", async () => {
+    await expect(
+      composeMessage({ ...base, attachments: [{ filename: "a.txt", contentType: "text/plain\r\nBcc: x@y.example", content: "x" }] }),
+    ).rejects.toThrow(/one line/);
+  });
+});

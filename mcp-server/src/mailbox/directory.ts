@@ -16,6 +16,16 @@ export interface DirectoryMailboxOptions {
 
 const SEEN_FILE = ".mailpact-seen.json";
 
+/** Every word of the query appears somewhere in the fields (case-insensitive). */
+export function matchesQuery(query: string, fields: (string | undefined)[]): boolean {
+  const hay = fields.filter(Boolean).join("\n").toLowerCase();
+  return query
+    .toLowerCase()
+    .split(/\s+/)
+    .filter(Boolean)
+    .every((w) => hay.includes(w));
+}
+
 export class DirectoryMailbox implements Mailbox {
   readonly kind = "directory";
   constructor(private readonly opts: DirectoryMailboxOptions) {}
@@ -53,6 +63,7 @@ export class DirectoryMailbox implements Mailbox {
       const path = join(this.opts.inbox, name);
       const [st, bytes] = await Promise.all([stat(path), readFile(path)]);
       const msg = parseMessage(bytes);
+      if (opts.query && !matchesQuery(opts.query, [msg.from?.address, msg.from?.name, msg.subject, msg.text, msg.html])) continue;
       const d = msg.date ? new Date(msg.date) : undefined;
       items.push({
         id: name,
@@ -64,8 +75,13 @@ export class DirectoryMailbox implements Mailbox {
         mtime: d && !isNaN(d.getTime()) ? d.getTime() : st.mtimeMs,
       });
     }
-    items.sort((a, b) => b.mtime - a.mtime);
-    return items.slice(0, opts.limit).map(({ mtime: _m, ...s }) => s);
+    items.sort((a, b) => b.mtime - a.mtime || (a.id < b.id ? 1 : -1));
+    let start = 0;
+    if (opts.before) {
+      const i = items.findIndex((m) => m.id === opts.before);
+      start = i === -1 ? items.length : i + 1;
+    }
+    return items.slice(start, start + opts.limit).map(({ mtime: _m, ...s }) => s);
   }
 
   async fetchRaw(id: string): Promise<Uint8Array> {

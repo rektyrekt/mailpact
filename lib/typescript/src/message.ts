@@ -101,6 +101,63 @@ function escapeHtml(s: string): string {
   return s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
 }
 
+/**
+ * The filename parameter of Content-Disposition. Plain ASCII names are quoted;
+ * other names use RFC 2231 (filename*=UTF-8''...) plus an ASCII fallback.
+ */
+export function filenameParam(name: string): string {
+  // eslint-disable-next-line no-control-regex
+  const clean = name.replace(/[\u0000-\u001f\u007f]/g, "_");
+  const ascii = clean.replace(/["\\]/g, "_");
+  if (/^[\x20-\x7e]*$/.test(ascii)) return `filename="${ascii}"`;
+  const fallback = ascii.replace(/[^\x20-\x7e]/g, "_");
+  const encoded = Array.from(Buffer.from(clean, "utf8"))
+    .map((b) => (/[A-Za-z0-9!#$&+.^_`|~-]/.test(String.fromCharCode(b)) ? String.fromCharCode(b) : `%${b.toString(16).toUpperCase().padStart(2, "0")}`))
+    .join("");
+  if (encoded.length <= 60) return `filename="${fallback}"; filename*=UTF-8''${encoded}`;
+  // Long names are split into numbered pieces (RFC 2231 section 3), so header lines stay short.
+  const pieces: string[] = [];
+  for (let i = 0; i < encoded.length; ) {
+    let end = Math.min(i + 60, encoded.length);
+    // Never split a %XX escape.
+    if (encoded[end - 1] === "%") end -= 1;
+    else if (encoded[end - 2] === "%") end -= 2;
+    pieces.push(encoded.slice(i, end));
+    i = end;
+  }
+  return [`filename="${fallback}"`, ...pieces.map((p, n) => `filename*${n}*=${n === 0 ? "UTF-8''" : ""}${p}`)].join("; ");
+}
+
+/** The file name from Content-Disposition / Content-Type parameters, RFC 2231 forms included. */
+function paramFilename(params: Record<string, string>, base: string): string | undefined {
+  const decode = (v: string): string | undefined => {
+    const m = /^([^']*)'[^']*'(.*)$/.exec(v);
+    const charset = m ? m[1] || "utf-8" : "utf-8";
+    const text = m ? m[2]! : v;
+    try {
+      const bytes = new Uint8Array(Buffer.from(text.replace(/%([0-9A-Fa-f]{2})/g, (_x, h: string) => String.fromCharCode(parseInt(h, 16))), "latin1"));
+      return new TextDecoder(charset.toLowerCase(), { fatal: false }).decode(bytes);
+    } catch {
+      return undefined;
+    }
+  };
+  if (params[`${base}*`] !== undefined) return decode(params[`${base}*`]!);
+  if (params[`${base}*0*`] !== undefined || params[`${base}*0`] !== undefined) {
+    let joined = "";
+    let encoded = false;
+    for (let n = 0; n < 100; n++) {
+      const enc = params[`${base}*${n}*`];
+      const plain = params[`${base}*${n}`];
+      if (enc === undefined && plain === undefined) break;
+      if (enc !== undefined) encoded = true;
+      // Only encoded pieces are %-escaped; plain pieces are escaped here so one decode handles both.
+      joined += enc ?? plain!.replace(/%/g, "%25");
+    }
+    return encoded ? decode(joined) : decode(`utf-8''${joined}`);
+  }
+  return params[base];
+}
+
 function rfc5322Date(d: Date): string {
   const days = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
   const months = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
@@ -206,9 +263,10 @@ export async function composeMessage(opts: ComposeOptions): Promise<ComposedMess
     const atts: OutPart[] = opts.attachments.map((a) => {
       const bytes = typeof a.content === "string" ? new TextEncoder().encode(a.content) : a.content;
       const disp = a.disposition ?? "attachment";
+      if (/[\r\n]/.test(a.contentType)) throw new Error("attachment contentType must be one line");
       const h: [string, string][] = [
         ["Content-Type", a.contentType],
-        ["Content-Disposition", a.filename ? `${disp}; filename="${a.filename.replace(/["\\\r\n]/g, "_")}"` : disp],
+        ["Content-Disposition", a.filename ? `${disp}; ${filenameParam(a.filename)}` : disp],
         ["Content-Transfer-Encoding", "base64"],
       ];
       return { headers: h, body: encodeBase64Lines(bytes) };
@@ -296,7 +354,7 @@ export function parseMessage(raw: string | Uint8Array): ParsedMessage {
       continue;
     }
     const disp = parseParamHeader(getHeader(part.headers, "Content-Disposition"));
-    const filename = disp.params.filename ?? part.params.name;
+    const filename = paramFilename(disp.params, "filename") ?? paramFilename(part.params, "name");
     attachments.push({ ...(filename ? { filename: decodeEncodedWords(filename) } : {}), contentType: part.contentType, bytes: part.body });
   }
   if (intentParts > 1) problems.push("More than one machine-readable part; only the first is used");

@@ -1,4 +1,4 @@
-import { copyFileSync, readFileSync } from "node:fs";
+import { copyFileSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { parseMessage } from "mailpact";
 import { describe, expect, it } from "vitest";
@@ -30,10 +30,12 @@ describe("tools", () => {
         "mailpact_list_inbox",
         "mailpact_read",
         "mailpact_reply",
+        "mailpact_save_attachment",
         "mailpact_send",
         "mailpact_send_approved",
         "mailpact_send_log",
         "mailpact_stop_sending",
+        "mailpact_wait_for_mail",
       ].sort(),
     );
     const id = await alice.call("mailpact_identity");
@@ -390,5 +392,123 @@ describe("provider settings", () => {
     expect(r.data.sent).toBe(false);
     expect(r.data.held_for_owner).toBe(true);
     expect(r.data.held_for).toEqual(["pat@people.example"]);
+  });
+});
+
+describe("attachments, formatting, search and waiting", () => {
+  const toPat = { to: ["pat@people.example"], subject: "Notes", text: "Notes attached.", reason: "Dana asked me to send the notes." };
+
+  it("attaches a file from this computer and text the agent wrote; the receiver reads both", async () => {
+    const alice = await makeAgent({ address: "alice@acme.example", domain: "acme.example" });
+    const bob = await makeAgent({ address: "bob@globex.example", domain: "globex.example" });
+    const file = join(alice.dir, "agenda.pdf");
+    writeFileSync(file, Buffer.from("%PDF-1.4 pretend"));
+    const sent = await alice.call("mailpact_send", {
+      ...toPat,
+      to: ["bob@globex.example"],
+      attachments: [{ path: file }, { text: "name,qty\nwidget,3\n", filename: "order.csv" }],
+    });
+    expect(sent.isError).toBe(false);
+    expect(sent.data.attachments.map((a: any) => [a.filename, a.type])).toEqual([
+      ["agenda.pdf", "application/pdf"],
+      ["order.csv", "text/csv"],
+    ]);
+    const [id] = deliver(alice, bob);
+    const read = (await bob.call("mailpact_read", { message_id: id })).data;
+    expect(read.attachments.map((a: any) => a.filename)).toEqual(["agenda.pdf", "order.csv"]);
+    expect(read.attachment_texts).toHaveLength(1);
+    expect(read.attachment_texts[0].text).toContain("widget,3");
+    expect(read.attachment_texts[0].text).toContain("UNTRUSTED");
+    const saved = (await bob.call("mailpact_save_attachment", { message_id: id, index: 0 })).data;
+    expect(readFileSync(saved.saved, "latin1")).toBe("%PDF-1.4 pretend");
+    expect(saved.saved.startsWith(bob.dir)).toBe(true);
+    const log = (await alice.call("mailpact_send_log")).data.entries;
+    expect(log[0].attachments).toEqual(["agenda.pdf", "order.csv"]);
+  });
+
+  it("refuses key, password and settings files", async () => {
+    const alice = await makeAgent({ address: "alice@acme.example", domain: "acme.example" });
+    mkdirSync(join(alice.dir, ".ssh"));
+    writeFileSync(join(alice.dir, ".ssh", "notes.txt"), "x");
+    writeFileSync(join(alice.dir, ".env"), "SECRET=1");
+    writeFileSync(join(alice.dir, "server.pem"), "x");
+    for (const path of [join(alice.dir, ".ssh", "notes.txt"), join(alice.dir, ".env"), join(alice.dir, "server.pem"), join(alice.dir, ".mailpact-state", "x")]) {
+      const r = await alice.call("mailpact_send", { ...toPat, attachments: [{ path }] });
+      expect(r.isError).toBe(true);
+      expect(JSON.stringify(r.data)).toMatch(/can't be attached/);
+    }
+    expect(outboxFiles(alice)).toHaveLength(0);
+  });
+
+  it("keeps attachments within the size limit", async () => {
+    const alice = await makeAgent({ address: "alice@acme.example", domain: "acme.example", config: { limits: { maxAttachmentBytes: 10 } } });
+    const r = await alice.call("mailpact_send", { ...toPat, attachments: [{ text: "more than ten bytes", filename: "a.txt" }] });
+    expect(r.isError).toBe(true);
+    expect(JSON.stringify(r.data)).toContain("10 bytes");
+  });
+
+  it("holds an email when an attached text talks about money, and shows the files to the person", async () => {
+    const alice = await makeAgent({ address: "alice@acme.example", domain: "acme.example" });
+    const r = await alice.call("mailpact_send", { ...toPat, attachments: [{ text: "Please wire 5,000 USD to account 12345.", filename: "note.txt" }] });
+    expect(r.data.needs_approval).toBe(true);
+    const a = (await alice.call("mailpact_approval", { approval_id: r.data.approval_id })).data;
+    expect(a.summary).toContain("note.txt");
+  });
+
+  it("sends Markdown as formatted email with the plain text kept, and never passes raw HTML through", async () => {
+    const alice = await makeAgent({ address: "alice@acme.example", domain: "acme.example" });
+    const text = "## Plan\n\n- **Mon**: call\n- see [the doc](https://example.com/doc)\n\n<script>alert(1)</script>";
+    const r = await alice.call("mailpact_send", { ...toPat, text, format: "markdown" });
+    expect(r.data.formatted).toBe(true);
+    const msg = parseMessage(readFileSync(join(alice.outbox, outboxFiles(alice)[0]!)));
+    expect(msg.text).toContain("- **Mon**: call");
+    expect(msg.html).toContain("<strong>Mon</strong>");
+    expect(msg.html).toContain('<a href="https://example.com/doc">the doc</a>');
+    expect(msg.html).not.toContain("<script>");
+    expect(msg.html).toContain("&lt;script&gt;");
+    expect(msg.html).toContain("Sent by an AI agent");
+  });
+
+  it("reads mail that only has an HTML body", async () => {
+    const bob = await makeAgent({ address: "bob@globex.example", domain: "globex.example" });
+    const id = receiveRaw(
+      bob,
+      "html.eml",
+      "From: pat@people.example\r\nTo: bob@globex.example\r\nSubject: Hi\r\nMIME-Version: 1.0\r\nContent-Type: text/html; charset=utf-8\r\n\r\n<p>Hello <b>Bob</b>,</p><p>See <a href=\"https://x.example/a\">this</a> &amp; reply.</p>",
+      "people.example",
+    );
+    const read = (await bob.call("mailpact_read", { message_id: id })).data;
+    expect(read.body).toContain("Hello Bob,");
+    expect(read.body).toContain("this (https://x.example/a) & reply.");
+  });
+
+  it("searches and pages back through older mail", async () => {
+    const bob = await makeAgent({ address: "bob@globex.example", domain: "globex.example" });
+    for (let i = 1; i <= 5; i++)
+      receiveRaw(
+        bob,
+        `m${i}.eml`,
+        `From: pat@people.example\r\nTo: bob@globex.example\r\nSubject: ${i % 2 ? "Invoice" : "Lunch"} ${i}\r\nDate: Tue, 0${i} Dec 2026 10:00:00 +0000\r\n\r\nBody ${i === 4 ? "pineapple" : "text"}\r\n`,
+        "people.example",
+      );
+    const page1 = (await bob.call("mailpact_list_inbox", { limit: 2, unread_only: false })).data;
+    expect(page1.messages.map((m: any) => m.id)).toEqual(["m5.eml", "m4.eml"]);
+    const page2 = (await bob.call("mailpact_list_inbox", { limit: 2, unread_only: false, before: page1.next_before })).data;
+    expect(page2.messages.map((m: any) => m.id)).toEqual(["m3.eml", "m2.eml"]);
+    const invoices = (await bob.call("mailpact_list_inbox", { unread_only: false, search: "invoice" })).data;
+    expect(invoices.messages.map((m: any) => m.id)).toEqual(["m5.eml", "m3.eml", "m1.eml"]);
+    expect(invoices.next_before).toBeUndefined();
+    const fruit = (await bob.call("mailpact_list_inbox", { unread_only: false, search: "PINEAPPLE" })).data;
+    expect(fruit.messages.map((m: any) => m.id)).toEqual(["m4.eml"]);
+  });
+
+  it("waits for new mail and returns as soon as it arrives", async () => {
+    const bob = await makeAgent({ address: "bob@globex.example", domain: "globex.example" });
+    setTimeout(() => receiveRaw(bob, "late.eml", "From: pat@people.example\r\nTo: bob@globex.example\r\nSubject: Later\r\n\r\nHi\r\n", "people.example"), 300);
+    const started = Date.now();
+    const r = (await bob.call("mailpact_wait_for_mail", { timeout_seconds: 5 })).data;
+    expect(r.new_mail).toBe(true);
+    expect(r.messages[0].id).toBe("late.eml");
+    expect(Date.now() - started).toBeLessThan(4000);
   });
 });
