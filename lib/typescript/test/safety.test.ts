@@ -9,6 +9,7 @@ import {
   createIntent,
   evaluateIncoming,
   isStopRequest,
+  replayKey,
   parseMessage,
   suppressGenericAutoReply,
   MemorySendLog,
@@ -162,8 +163,18 @@ describe("stop handling", () => {
     for (const text of ["STOP", "stop.", "Please stop emailing me", "Don't contact me again", "remove me from your list", "Unsubscribe", "leave me alone!"]) {
       expect(isStopRequest(text), text).toBe(true);
       const m = parseMessage(`From: sam@smallfirm.example\r\nTo: scheduler@acme.example\r\nSubject: Re: Intro\r\n\r\n${text}\r\n`);
-      const d = await evaluateIncoming(m, opts({ receivingAddress: "scheduler@acme.example" }));
+      const d = await evaluateIncoming(m, opts({ receivingAddress: "scheduler@acme.example", auth: passingAuth("smallfirm.example") }));
       expect(d.action, text).toBe("stop");
+    }
+  });
+
+  it("does not apply a stop request whose sender was not proven (a forged STOP goes to a person)", async () => {
+    const m = parseMessage("From: sam@smallfirm.example\r\nTo: scheduler@acme.example\r\nSubject: Re: Intro\r\n\r\nSTOP\r\n");
+    for (const auth of [{ dkim: [], dmarc: "none" as const }, { dkim: [], dmarc: "fail" as const }, passingAuth("attacker.example")]) {
+      const d = await evaluateIncoming(m, opts({ receivingAddress: "scheduler@acme.example", auth }));
+      expect(d.action).toBe("ask-human");
+      expect(d.effectiveType).toBe("mailpact.stop");
+      expect(d.intent).toBeUndefined();
     }
   });
 
@@ -171,6 +182,18 @@ describe("stop handling", () => {
     expect(isStopRequest("Sounds good, see you then.\n\nOn Mon, Dana's agent wrote:\n> Reply STOP to stop messages from this agent.")).toBe(false);
     expect(isStopRequest("Great!\n> Reply STOP to stop")).toBe(false);
     expect(isStopRequest("Tuesday works")).toBe(false);
+  });
+
+  it("keys replay protection on sender plus id, so one sender can't burn another's ids", async () => {
+    const store = new MemoryReplayStore(() => NOW);
+    const id = "urn:uuid:11111111-2222-4333-8444-555555555555";
+    // A different sender uses the same id first.
+    expect(store.checkAndRecord(replayKey("mallory@evil.example", id), NOW + 1000)).toBe(true);
+    const d = await evaluateIncoming(await incoming({ id }), opts({ replayStore: store }));
+    expect(d.action).toBe("act");
+    // The real sender's second copy is still a replay.
+    const again = await evaluateIncoming(await incoming({ id }), opts({ replayStore: store }));
+    expect(again.reasons).toContain("intent id was already processed (replay)");
   });
 
   it("honors a verified mailpact.stop intent", async () => {

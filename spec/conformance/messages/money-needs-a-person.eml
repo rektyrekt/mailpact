@@ -1,0 +1,40 @@
+Authentication-Results: mx.globex.example; dkim=pass header.d=acme.example; spf=pass smtp.mailfrom=acme.example; dmarc=pass header.from=acme.example
+DKIM-Signature: v=1; a=ed25519-sha256; d=acme.example; s=mps1; h=From:Agent-of:Mailpact-Version:Mailpact-Autonomy:Mailpact-Signature:To:Subject:Date:Message-ID:Auto-Submitted; bh=conformance; b=conformance
+From: scheduler@acme.example
+To: scheduling@globex.example
+Subject: Intro call
+Date: Tue, 08 Dec 2026 14:02:00 +0000
+Message-ID: <c18@acme.example>
+Agent-of: dana@acme.example
+Mailpact-Version: 0.1
+Mailpact-Autonomy: autonomous
+Auto-Submitted: auto-generated
+Mailpact-Signature: eyJhbGciOiJFZERTQSIsImtpZCI6ImFjbWUtMjAyNiIsInR5cCI6Im1h
+ aWxwYWN0LWludGVudCJ9..2dg26vWxX2cJ4rjq7Z3zX4-BqYYi0mR4Wz-OTdLnhV8m682cgWI0k
+ CTazEtWst6_4cB7z4jjlsKYruDeINl1Aw
+MIME-Version: 1.0
+Content-Type: multipart/alternative; boundary="mp-alt-b826efb079fdc1cc"
+
+--mp-alt-b826efb079fdc1cc
+Content-Type: text/plain; charset=utf-8
+
+Please pay invoice 2231 for USD 120.00.
+
+-- Sent by an AI agent on behalf of dana@acme.example.
+   Reply STOP to stop messages from this agent.
+
+--mp-alt-b826efb079fdc1cc
+Content-Type: application/ld+json; charset=utf-8
+Content-Purpose: Machine-readable
+Content-Transfer-Encoding: base64
+
+ewogICJAY29udGV4dCI6ICJodHRwczovL3czaWQub3JnL21haWxwYWN0L25zLzAuMSIsCiAgIkB0
+eXBlIjogIkludGVudCIsCiAgIm1haWxwYWN0IjogIjAuMSIsCiAgImlkIjogInVybjp1dWlkOjBl
+MGI1YzFhLTExMTEtNGMyZC05ZTNmLTAwMDAwMDAwMDAwMSIsCiAgInR5cGUiOiAiYWN0aW9uLnJl
+cXVlc3QiLAogICJzdW1tYXJ5IjogIlBheSBpbnZvaWNlIDIyMzEiLAogICJmcm9tIjogInNjaGVk
+dWxlckBhY21lLmV4YW1wbGUiLAogICJ0byI6IFsKICAgICJzY2hlZHVsaW5nQGdsb2JleC5leGFt
+cGxlIgogIF0sCiAgImNyZWF0ZWQiOiAiMjAyNi0xMi0wOFQxNDowMjowMFoiLAogICJkYXRhIjog
+ewogICAgImludm9pY2UiOiAiMjIzMSIsCiAgICAiYW1vdW50IjogIjEyMC4wMCIsCiAgICAiY3Vy
+cmVuY3kiOiAiVVNEIgogIH0sCiAgInJlcGx5X3R5cGVzIjogWwogICAgInNjaGVkdWxlLmFjY2Vw
+dCIsCiAgICAic2NoZWR1bGUuZGVjbGluZSIKICBdCn0K
+--mp-alt-b826efb079fdc1cc--

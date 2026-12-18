@@ -1,0 +1,41 @@
+Authentication-Results: mx.globex.example; dkim=pass header.d=globex-partner.example; spf=pass smtp.mailfrom=globex-partner.example; dmarc=pass header.from=globex-partner.example
+DKIM-Signature: v=1; a=ed25519-sha256; d=globex-partner.example; s=mps1; h=From:Agent-of:Mailpact-Version:Mailpact-Autonomy:Mailpact-Signature:To:Subject:Date:Message-ID:Auto-Submitted; bh=conformance; b=conformance
+From: scheduler@globex-partner.example
+To: scheduling@globex.example
+Subject: Intro call
+Date: Tue, 08 Dec 2026 14:02:00 +0000
+Message-ID: <c4@globex-partner.example>
+Agent-of: dana@globex-partner.example
+Mailpact-Version: 0.1
+Mailpact-Autonomy: autonomous
+Auto-Submitted: auto-generated
+Mailpact-Signature: eyJhbGciOiJFZERTQSIsImtpZCI6Imdsb2JleC0yMDI2IiwidHlwIjoi
+ bWFpbHBhY3QtaW50ZW50In0..6HSWh4CgWAmxNl-9Al10x7GusV82zKPW_Y_mq7ZA1z4ckwhmO1
+ QcGr9VFB8jkuZ5YAr1mHijhxtrL4Ql4b0MAQ
+MIME-Version: 1.0
+Content-Type: multipart/alternative; boundary="mp-alt-90d8a602c4f5c4d6"
+
+--mp-alt-90d8a602c4f5c4d6
+Content-Type: text/plain; charset=utf-8
+
+Dana would like a 30-minute intro call on Tue 15 Dec at 15:00 UTC or Wed 16 Dec at 18:00 UTC.
+
+-- Sent by an AI agent on behalf of dana@globex-partner.example.
+   Reply STOP to stop messages from this agent.
+
+--mp-alt-90d8a602c4f5c4d6
+Content-Type: application/ld+json; charset=utf-8
+Content-Purpose: Machine-readable
+Content-Transfer-Encoding: base64
+
+ewogICJAY29udGV4dCI6ICJodHRwczovL3czaWQub3JnL21haWxwYWN0L25zLzAuMSIsCiAgIkB0
+eXBlIjogIkludGVudCIsCiAgIm1haWxwYWN0IjogIjAuMSIsCiAgImlkIjogInVybjp1dWlkOjBl
+MGI1YzFhLTExMTEtNGMyZC05ZTNmLTAwMDAwMDAwMDAwMSIsCiAgInR5cGUiOiAic2NoZWR1bGUu
+cHJvcG9zZSIsCiAgInN1bW1hcnkiOiAiMzAtbWludXRlIGludHJvIGNhbGwgbmV4dCB3ZWVrIiwK
+ICAiZnJvbSI6ICJzY2hlZHVsZXJAZ2xvYmV4LXBhcnRuZXIuZXhhbXBsZSIsCiAgInRvIjogWwog
+ICAgInNjaGVkdWxpbmdAZ2xvYmV4LmV4YW1wbGUiCiAgXSwKICAiY3JlYXRlZCI6ICIyMDI2LTEy
+LTA4VDE0OjAyOjAwWiIsCiAgImRhdGEiOiB7CiAgICAiZHVyYXRpb25fbWludXRlcyI6IDMwLAog
+ICAgInNsb3RzIjogWwogICAgICAiMjAyNi0xMi0xNVQxNTowMDowMFoiLAogICAgICAiMjAyNi0x
+Mi0xNlQxODowMDowMFoiCiAgICBdCiAgfSwKICAicmVwbHlfdHlwZXMiOiBbCiAgICAic2NoZWR1
+bGUuYWNjZXB0IiwKICAgICJzY2hlZHVsZS5kZWNsaW5lIgogIF0KfQo=
+--mp-alt-90d8a602c4f5c4d6--

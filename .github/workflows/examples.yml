@@ -1,7 +1,8 @@
 name: Example agents
 
-# Checks that the example agents still load against the current library.
-# (The full local run needs a mail service; it runs in the CarrierBots repo.)
+# Runs the example agents for real against a local in-memory mail service
+# (examples/agents/local-service.mjs): a signed proposal, an automatic signed
+# answer, a tampered copy that must be refused, and a payment that must wait.
 
 on:
   push:
@@ -34,3 +35,6 @@ jobs:
           npm ci
           for f in *.mjs; do node --check "$f"; done
           node -e 'Promise.all(["./inbox.mjs","./scheduler.mjs","./assistant.mjs"].map(f=>import(f))).then(()=>console.log("all load"))'
+      - name: Run the agents against a local mail service
+        working-directory: examples/agents
+        run: node run-local.mjs

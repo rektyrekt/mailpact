@@ -14,4 +14,5 @@ export * from "./calendar.js";
 export * from "./signature.js";
 export * from "./discovery.js";
 export * from "./safety.js";
+export * from "./recipients.js";
 export { parseEntity, walkParts, type Header, type MimePart } from "./mime.js";

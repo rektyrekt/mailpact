@@ -1,1 +1,3 @@
 lib/python/tests/fixtures/*.eml -text
+spec/conformance/**/*.eml -text
+examples/signed/*.eml -text

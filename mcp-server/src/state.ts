@@ -65,8 +65,11 @@ export interface SentInvite {
 
 export interface Approval {
   id: string;
-  /** "send": the agent wants to send something. "incoming": the agent wants to act on a verified intent. */
-  kind: "send" | "incoming";
+  /**
+   * "send": the agent wants to send something. "incoming": the agent wants to act on a verified intent.
+   * "stop": a reply asked the agent to stop, but its sender could not be proven; approving adds them to the stop list.
+   */
+  kind: "send" | "incoming" | "stop";
   status: "pending" | "approved" | "denied" | "used";
   createdAt: string;
   decidedAt?: string;
@@ -106,6 +109,7 @@ export class StateStore implements StopList, ReplayStore, RateLimiter {
       decisions: join(dir, "decisions.json"),
       approvals: join(dir, "approvals.json"),
       log: join(dir, "send-log.jsonl"),
+      known: join(dir, "known-recipients.json"),
       invites: join(dir, "invites.json"),
     };
   }
@@ -114,8 +118,28 @@ export class StateStore implements StopList, ReplayStore, RateLimiter {
   stopped(): string[] {
     return readJson<string[]>(this.paths.stop, []);
   }
+  /** On the stop list, or a person approved an unproven stop request from this address. */
   has(address: string): boolean {
-    return this.stopped().includes(address.toLowerCase());
+    const a = address.toLowerCase();
+    return this.stopped().includes(a) || this.stopApprovals(a).some((x) => x.status === "approved" || x.status === "used");
+  }
+  /** Unproven stop requests from this address that nobody has decided on yet. */
+  pendingStop(address: string): Approval[] {
+    return this.stopApprovals(address.toLowerCase()).filter((x) => x.status === "pending");
+  }
+  private stopApprovals(a: string): Approval[] {
+    return this.approvals().filter((x) => x.kind === "stop" && x.incoming?.from?.toLowerCase() === a);
+  }
+
+  // ---- known recipients (for the new-recipient hold) ------------------------
+  /** Addresses this agent has sent to successfully. People who only wrote in first don't count. */
+  isKnown(address: string): boolean {
+    return readJson<string[]>(this.paths.known, []).includes(address.toLowerCase());
+  }
+  addKnown(addresses: string[]): void {
+    const all = new Set(readJson<string[]>(this.paths.known, []));
+    for (const a of addresses) all.add(a.toLowerCase());
+    writeJson(this.paths.known, [...all].sort());
   }
   add(address: string): void {
     const list = new Set(this.stopped());

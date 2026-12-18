@@ -1,0 +1,16 @@
+{
+  "mailpact": "0.1",
+  "keys": [
+    {
+      "crv": "Ed25519",
+      "x": "CgEuJ6E4oedt0hR3QQzSqdkrcyctLmQxH0VAjeWmdfo",
+      "kty": "OKP",
+      "kid": "acme-2027",
+      "alg": "EdDSA",
+      "use": "sig"
+    }
+  ],
+  "revoked": [
+    "acme-2026"
+  ]
+}

@@ -10,5 +10,8 @@
   },
   "dependencies": {
     "mailpact": "file:../../lib/typescript"
+  },
+  "scripts": {
+    "demo": "node run-local.mjs"
   }
 }

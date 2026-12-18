@@ -8,6 +8,7 @@ import {
   discover,
   fetchPolicy,
   keysFromDiscovery,
+  keysUrlFor,
   lookupDnsRecord,
   parseDnsRecord,
   validatePolicy,
@@ -141,6 +142,42 @@ describe("policy file", () => {
       fetch: fakeFetch({ "https://acme.example/.well-known/mailpact-keys.json": publicKeys("acme.example") }),
     });
     expect(await keysFor("acme.example")).toEqual(publicKeys("acme.example"));
+  });
+});
+
+describe("keys for send-only domains, and caching", () => {
+  const keysUrl = "https://keys.provider.example/acme.json";
+  it("reads a send-only DNS record (keys=, no policy) and treats the domain as not accepting agent mail", async () => {
+    expect(parseDnsRecord(`v=MAILPACT1; keys=${keysUrl}`)).toMatchObject({ keys: keysUrl });
+    expect(parseDnsRecord("v=MAILPACT1; keys=http://a.example/k.json")).toBeNull();
+    expect(parseDnsRecord("v=MAILPACT1")).toBeNull();
+    const cache = new PolicyCache({ resolveTxt: resolver({ "_mailpact.acme.example": [[`v=MAILPACT1; keys=${keysUrl}`]] }), fetch: fakeFetch({}) });
+    const d = await cache.get("acme.example");
+    expect(d.policy).toBeNull();
+    expect(keysUrlFor(d)).toEqual({ url: keysUrl, source: "dns" });
+    const keysFor = keysFromDiscovery(cache, { fetch: fakeFetch({ [keysUrl]: publicKeys("acme.example") }) });
+    expect(await keysFor("acme.example")).toEqual(publicKeys("acme.example"));
+  });
+
+  it("falls back to /.well-known/mailpact-keys.json when there is no record at all", async () => {
+    const cache = new PolicyCache({ resolveTxt: resolver({}), fetch: fakeFetch({}) });
+    const found = keysFromDiscovery(cache, { fetch: fakeFetch({ "https://acme.example/.well-known/mailpact-keys.json": publicKeys("acme.example") }) });
+    expect(await found("acme.example")).toEqual(publicKeys("acme.example"));
+    const none = keysFromDiscovery(cache, { fetch: fakeFetch({}) });
+    expect(await none("acme.example")).toBeNull();
+  });
+
+  it("refetches keys after at most an hour, so a revocation takes effect", async () => {
+    let t = 0;
+    const cache = new PolicyCache({ resolveTxt: resolver({}), fetch: fakeFetch({}), now: () => t });
+    let served: unknown = publicKeys("acme.example");
+    const keysFor = keysFromDiscovery(cache, { now: () => t, fetch: async (url) => fakeFetch({ [url]: served })(url) });
+    expect((await keysFor("acme.example"))?.keys).toHaveLength(1);
+    served = { mailpact: "0.1", keys: [], revoked: [publicKeys("acme.example").keys[0]!.kid] };
+    t = 59 * 60 * 1000;
+    expect((await keysFor("acme.example"))?.keys).toHaveLength(1);
+    t = 61 * 60 * 1000;
+    expect(await keysFor("acme.example")).toMatchObject({ keys: [], revoked: [publicKeys("acme.example").keys[0]!.kid] });
   });
 });
 

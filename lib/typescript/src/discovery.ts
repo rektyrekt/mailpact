@@ -1,7 +1,9 @@
 /**
  * Layer 3: discovery. A domain publishes
  *   _mailpact.<domain> TXT "v=MAILPACT1; policy=https://<domain>/.well-known/mailpact.json"
- * and a JSON policy file saying what agent mail it accepts.
+ * and a JSON policy file saying what agent mail it accepts. A domain that only sends
+ * can publish just its signing keys: "v=MAILPACT1; keys=https://..." in DNS, or a
+ * file at https://<domain>/.well-known/mailpact-keys.json.
  */
 import { resolveTxt as nodeResolveTxt } from "node:dns/promises";
 import { domainOf, isAddrSpec, sameAddress } from "./address.js";
@@ -11,13 +13,20 @@ import { type MailpactKeysFile, validateKeysFile } from "./signature.js";
 export const DNS_LABEL = "_mailpact";
 export const DNS_VERSION = "MAILPACT1";
 export const WELL_KNOWN_PATH = "/.well-known/mailpact.json";
+/** Where a domain's signing keys are looked for when neither DNS nor its policy names a keys URL. */
+export const WELL_KNOWN_KEYS_PATH = "/.well-known/mailpact-keys.json";
+/** Keys files may be cached for at most 1 hour, so a revoked key stops working quickly. */
+export const MAX_KEYS_CACHE_MS = 60 * 60 * 1000;
 /** Policies may be cached for at most 24 hours. */
 export const MAX_POLICY_CACHE_MS = 24 * 60 * 60 * 1000;
 const MAX_DOCUMENT_BYTES = 64 * 1024;
 
 export interface DnsRecord {
   version: typeof DNS_VERSION;
-  policy: string;
+  /** HTTPS URL of the policy file. Absent for a send-only domain. */
+  policy?: string;
+  /** HTTPS URL of mailpact-keys.json. */
+  keys?: string;
   /** All tags, including unknown ones (kept for forward compatibility). */
   tags: Record<string, string>;
 }
@@ -67,9 +76,11 @@ export function parseDnsRecord(txt: string): DnsRecord | null {
   }
   // Like DMARC, the version tag must come first.
   if (!pieces[0]?.toLowerCase().startsWith("v=") || tags.v !== DNS_VERSION) return null;
-  const policy = tags.policy;
-  if (!policy || !isHttpsUrl(policy)) return null;
-  return { version: DNS_VERSION, policy, tags };
+  // At least one of policy (what this domain accepts) and keys (how to check what it signs).
+  const { policy, keys } = tags;
+  if (!policy && !keys) return null;
+  if ((policy !== undefined && !isHttpsUrl(policy)) || (keys !== undefined && !isHttpsUrl(keys))) return null;
+  return { version: DNS_VERSION, ...(policy ? { policy } : {}), ...(keys ? { keys } : {}), tags };
 }
 
 export function isHttpsUrl(u: string): boolean {
@@ -179,16 +190,30 @@ export async function fetchPolicy(url: string, opts: DiscoveryOptions = {}): Pro
 }
 
 export async function fetchKeys(url: string, opts: DiscoveryOptions = {}): Promise<MailpactKeysFile> {
-  const { json } = await fetchJson(url, opts);
+  return (await fetchKeysWithAge(url, opts)).keys;
+}
+
+async function fetchKeysWithAge(url: string, opts: DiscoveryOptions): Promise<{ keys: MailpactKeysFile; maxAgeMs?: number }> {
+  const { json, maxAgeMs } = await fetchJson(url, opts);
   const v = validateKeysFile(json);
   if (!v.ok) throw new Error(`Invalid mailpact-keys.json at ${url}: ${v.errors.join("; ")}`);
-  return json as MailpactKeysFile;
+  return { keys: json as MailpactKeysFile, ...(maxAgeMs !== undefined ? { maxAgeMs } : {}) };
+}
+
+/**
+ * Where to fetch a domain's signing keys, in the spec's order: the keys= tag of its DNS
+ * record, then the policy's "keys", then https://<domain>/.well-known/mailpact-keys.json.
+ */
+export function keysUrlFor(d: Pick<DiscoveryResult, "domain" | "record" | "policy">): { url: string; source: "dns" | "policy" | "well-known" } {
+  if (d.record?.keys) return { url: d.record.keys, source: "dns" };
+  if (d.policy?.keys) return { url: d.policy.keys, source: "policy" };
+  return { url: `https://${d.domain}${WELL_KNOWN_KEYS_PATH}`, source: "well-known" };
 }
 
 export interface DiscoveryResult {
   domain: string;
   record: DnsRecord | null;
-  /** null when the domain has not opted in. */
+  /** null when the domain has not opted in to receiving agent mail (no record, or a send-only record). */
   policy: MailpactPolicy | null;
   fetchedAt: number;
   expiresAt: number;
@@ -227,6 +252,7 @@ export async function discover(domain: string, opts: DiscoveryOptions & { now?: 
   const ttl = Math.min(opts.ttlMs ?? MAX_POLICY_CACHE_MS, MAX_POLICY_CACHE_MS);
   const record = await lookupDnsRecord(domain, opts);
   if (!record) return { domain, record: null, policy: null, fetchedAt: now, expiresAt: now + ttl };
+  if (!record.policy) return { domain, record, policy: null, fetchedAt: now, expiresAt: now + ttl };
   const { policy, maxAgeMs } = await fetchPolicy(record.policy, opts);
   const life = Math.min(ttl, maxAgeMs ?? ttl);
   return { domain, record, policy, fetchedAt: now, expiresAt: now + life };
@@ -327,18 +353,32 @@ export class MemoryRateLimiter implements RateLimiter {
 }
 
 /**
- * Make a key lookup for evaluateIncoming: finds the sender domain's policy,
- * then fetches its mailpact-keys.json. Keys are cached as long as the policy.
+ * Make a key lookup for evaluateIncoming: finds the sender domain's keys URL (DNS keys= tag,
+ * policy "keys", or the well-known path) and fetches mailpact-keys.json. Keys are cached for
+ * at most 1 hour (less if the server's Cache-Control says so), so revocations take effect
+ * quickly. A domain with no keys file anywhere gives null.
  */
-export function keysFromDiscovery(cache: PolicyCache, opts: DiscoveryOptions = {}): (domain: string) => Promise<MailpactKeysFile | null> {
-  const keyCache = new Map<string, { keys: MailpactKeysFile; expiresAt: number }>();
+export function keysFromDiscovery(
+  cache: PolicyCache,
+  opts: DiscoveryOptions & { now?: () => number } = {},
+): (domain: string) => Promise<MailpactKeysFile | null> {
+  const keyCache = new Map<string, { keys: MailpactKeysFile | null; expiresAt: number }>();
+  const now = opts.now ?? Date.now;
   return async (domain: string) => {
     const d = await cache.get(domain);
-    if (!d.policy?.keys) return null;
-    const hit = keyCache.get(d.policy.keys);
-    if (hit && hit.expiresAt === d.expiresAt) return hit.keys;
-    const keys = await fetchKeys(d.policy.keys, opts);
-    keyCache.set(d.policy.keys, { keys, expiresAt: d.expiresAt });
+    const { url, source } = keysUrlFor(d);
+    const hit = keyCache.get(url);
+    if (hit && hit.expiresAt > now()) return hit.keys;
+    let keys: MailpactKeysFile | null;
+    let maxAgeMs: number | undefined;
+    try {
+      ({ keys, maxAgeMs } = await fetchKeysWithAge(url, opts));
+    } catch (e) {
+      // Only the well-known guess may be missing; a URL the domain named must work.
+      if (source !== "well-known") throw e;
+      keys = null;
+    }
+    keyCache.set(url, { keys, expiresAt: now() + Math.min(MAX_KEYS_CACHE_MS, maxAgeMs ?? MAX_KEYS_CACHE_MS) });
     return keys;
   };
 }

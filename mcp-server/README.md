@@ -33,9 +33,14 @@ These hold whatever the agent asks for:
 - **Verified intents only.** `act` needs DKIM/DMARC passing at *your* mail server (read from its `Authentication-Results`), a valid `Mailpact-Signature` from a key in the sender's `mailpact-keys.json`, matching `from`/`to`, not too old, not expired, not seen before, and a type your config allows.
 - **People approve high-stakes things.** Sending or acting on anything about money, personal data, contracts, account access or deletion waits for a person. The agent cannot approve: the person approves either in the app (MCP elicitation, if the app supports it) or by running `mailpact-mcp approve <id>`.
 - **Mail from your own person is marked.** When an email's From is one of the agent's `principals` and your mail server proved it genuine (DMARC), `mailpact_read` adds `from_owner: true`: for example a receipt or flight confirmation the person forwarded for the agent to handle. The forwarded text itself still counts as untrusted, and high-stakes things still need the person's OK.
-- **Stop means stop.** A plain-text "STOP" reply or a signed `mailpact.stop` puts the sender on the stop list automatically. The agent can add addresses; only a person can remove them (`mailpact-mcp unstop`).
+- **Stop means stop, but only from the real person.** A plain-text "STOP" reply puts the sender on the stop list automatically when your mail server proved the From address genuine (DMARC); so does a signed `mailpact.stop`. An unproven STOP (it may be forged to cut someone off) becomes an approval for the person: until they decide, mail to that address waits for them. The agent can add addresses; only a person can remove them (`mailpact-mcp unstop`).
+- **New recipients can wait for a person.** With `"sending": {"hold": "new_recipients"}`, the first email to anyone the agent has never emailed waits for approval; `"hold": "all"` holds every email. Addresses or whole domains in `"allow"` never wait, and neither does mail to the agent's own people.
 - **Limits.** The receiver's `rate_limit`, this agent's own caps (`limits.perDay`, `limits.perDomainPerDay`, `limits.maxRecipients`), and no automated replies once `Mailpact-Hops` reaches 10.
 - **Everything sent is logged** with the agent's stated reason (`send-log.jsonl`, `mailpact-mcp log`).
+
+## Try it first: the offline demo
+
+`mailpact-mcp demo` shows two agents emailing each other, with real signatures and real checks, entirely on your computer (no account, no network): a proposal acted on, a signed answer, a replay refused, a changed copy refused, a payment held for a person, and a forged STOP sent to a person instead of obeyed. From a checkout: `(cd lib/typescript && npm ci && npm run build) && cd mcp-server && npm ci && npm run demo`. Once version 0.3.0 is published on JSR: `deno run -A jsr:@mailpact/mcp/cli demo`.
 
 ## Install
 
@@ -94,6 +99,7 @@ Add it to your MCP client (for example Claude Desktop or Claude Code):
     "allow": ["schedule.*", "info.*", "task.*", "mailpact.*"],
     "aliases": []
   },
+  "sending": { "hold": "off", "allow": [] },         // or "new_recipients" / "all"; allow: ["sam@firm.example", "firm.example"]
   "limits": { "perDay": 100, "perDomainPerDay": 20, "maxRecipients": 10 },
   "consistency": "none"                             // or "sampling" (see below)
 }

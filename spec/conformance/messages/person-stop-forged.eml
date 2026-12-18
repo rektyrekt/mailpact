@@ -1,0 +1,9 @@
+Authentication-Results: mx.globex.example; dkim=pass header.d=attacker.example; spf=pass smtp.mailfrom=smallfirm.example; dmarc=fail header.from=smallfirm.example
+From: Sam Lee <sam@smallfirm.example>
+To: scheduling@globex.example
+Subject: Re: Intro call
+Date: Tue, 08 Dec 2026 14:02:30 +0000
+Message-ID: <p23@smallfirm.example>
+Content-Type: text/plain; charset=utf-8
+
+Please stop emailing me

@@ -1,0 +1,41 @@
+Authentication-Results: mx.globex.example; dkim=pass header.d=acme.example; spf=pass smtp.mailfrom=acme.example; dmarc=pass header.from=acme.example
+DKIM-Signature: v=1; a=ed25519-sha256; d=acme.example; s=mps1; h=From:Agent-of:Mailpact-Version:Mailpact-Autonomy:Mailpact-Signature:To:Subject:Date:Message-ID:Auto-Submitted; bh=conformance; b=conformance
+From: scheduler@acme.example
+To: someone-else@globex.example
+Subject: Intro call
+Date: Tue, 08 Dec 2026 14:02:00 +0000
+Message-ID: <c12@acme.example>
+Agent-of: dana@acme.example
+Mailpact-Version: 0.1
+Mailpact-Autonomy: autonomous
+Auto-Submitted: auto-generated
+Mailpact-Signature: eyJhbGciOiJFZERTQSIsImtpZCI6ImFjbWUtMjAyNiIsInR5cCI6Im1h
+ aWxwYWN0LWludGVudCJ9..jeOXVP6CJvxnuz8XMIIyo8Ou1KCblX-VtDwy9PtLjdq8pT45sdDBC
+ kWS2OPmgH5hyIzxRqN7T6TA54SivJoGCA
+MIME-Version: 1.0
+Content-Type: multipart/alternative; boundary="mp-alt-10a40b3f109aedff"
+
+--mp-alt-10a40b3f109aedff
+Content-Type: text/plain; charset=utf-8
+
+Dana would like a 30-minute intro call on Tue 15 Dec at 15:00 UTC or Wed 16 Dec at 18:00 UTC.
+
+-- Sent by an AI agent on behalf of dana@acme.example.
+   Reply STOP to stop messages from this agent.
+
+--mp-alt-10a40b3f109aedff
+Content-Type: application/ld+json; charset=utf-8
+Content-Purpose: Machine-readable
+Content-Transfer-Encoding: base64
+
+ewogICJAY29udGV4dCI6ICJodHRwczovL3czaWQub3JnL21haWxwYWN0L25zLzAuMSIsCiAgIkB0
+eXBlIjogIkludGVudCIsCiAgIm1haWxwYWN0IjogIjAuMSIsCiAgImlkIjogInVybjp1dWlkOjBl
+MGI1YzFhLTExMTEtNGMyZC05ZTNmLTAwMDAwMDAwMDAwMSIsCiAgInR5cGUiOiAic2NoZWR1bGUu
+cHJvcG9zZSIsCiAgInN1bW1hcnkiOiAiMzAtbWludXRlIGludHJvIGNhbGwgbmV4dCB3ZWVrIiwK
+ICAiZnJvbSI6ICJzY2hlZHVsZXJAYWNtZS5leGFtcGxlIiwKICAidG8iOiBbCiAgICAic29tZW9u
+ZS1lbHNlQGdsb2JleC5leGFtcGxlIgogIF0sCiAgImNyZWF0ZWQiOiAiMjAyNi0xMi0wOFQxNDow
+MjowMFoiLAogICJkYXRhIjogewogICAgImR1cmF0aW9uX21pbnV0ZXMiOiAzMCwKICAgICJzbG90
+cyI6IFsKICAgICAgIjIwMjYtMTItMTVUMTU6MDA6MDBaIiwKICAgICAgIjIwMjYtMTItMTZUMTg6
+MDA6MDBaIgogICAgXQogIH0sCiAgInJlcGx5X3R5cGVzIjogWwogICAgInNjaGVkdWxlLmFjY2Vw
+dCIsCiAgICAic2NoZWR1bGUuZGVjbGluZSIKICBdCn0K
+--mp-alt-10a40b3f109aedff--

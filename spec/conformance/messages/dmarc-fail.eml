@@ -1,0 +1,41 @@
+Authentication-Results: mx.globex.example; dkim=none; spf=pass smtp.mailfrom=acme.example; dmarc=fail header.from=acme.example
+DKIM-Signature: v=1; a=ed25519-sha256; d=acme.example; s=mps1; h=From:Agent-of:Mailpact-Version:Mailpact-Autonomy:Mailpact-Signature:To:Subject:Date:Message-ID:Auto-Submitted; bh=conformance; b=conformance
+From: scheduler@acme.example
+To: scheduling@globex.example
+Subject: Intro call
+Date: Tue, 08 Dec 2026 14:02:00 +0000
+Message-ID: <c11@acme.example>
+Agent-of: dana@acme.example
+Mailpact-Version: 0.1
+Mailpact-Autonomy: autonomous
+Auto-Submitted: auto-generated
+Mailpact-Signature: eyJhbGciOiJFZERTQSIsImtpZCI6ImFjbWUtMjAyNiIsInR5cCI6Im1h
+ aWxwYWN0LWludGVudCJ9..do_yQK9_o9Ja_y0o6-vGoChK3zvQp6mXq9cskL0CzNEhYX0NLIFsZ
+ TszNJs5JXf9Yl4g3xi7Iqb54uLKh9nPCA
+MIME-Version: 1.0
+Content-Type: multipart/alternative; boundary="mp-alt-a5b1df6bf9453b88"
+
+--mp-alt-a5b1df6bf9453b88
+Content-Type: text/plain; charset=utf-8
+
+Dana would like a 30-minute intro call on Tue 15 Dec at 15:00 UTC or Wed 16 Dec at 18:00 UTC.
+
+-- Sent by an AI agent on behalf of dana@acme.example.
+   Reply STOP to stop messages from this agent.
+
+--mp-alt-a5b1df6bf9453b88
+Content-Type: application/ld+json; charset=utf-8
+Content-Purpose: Machine-readable
+Content-Transfer-Encoding: base64
+
+ewogICJAY29udGV4dCI6ICJodHRwczovL3czaWQub3JnL21haWxwYWN0L25zLzAuMSIsCiAgIkB0
+eXBlIjogIkludGVudCIsCiAgIm1haWxwYWN0IjogIjAuMSIsCiAgImlkIjogInVybjp1dWlkOjBl
+MGI1YzFhLTExMTEtNGMyZC05ZTNmLTAwMDAwMDAwMDAwMSIsCiAgInR5cGUiOiAic2NoZWR1bGUu
+cHJvcG9zZSIsCiAgInN1bW1hcnkiOiAiMzAtbWludXRlIGludHJvIGNhbGwgbmV4dCB3ZWVrIiwK
+ICAiZnJvbSI6ICJzY2hlZHVsZXJAYWNtZS5leGFtcGxlIiwKICAidG8iOiBbCiAgICAic2NoZWR1
+bGluZ0BnbG9iZXguZXhhbXBsZSIKICBdLAogICJjcmVhdGVkIjogIjIwMjYtMTItMDhUMTQ6MDI6
+MDBaIiwKICAiZGF0YSI6IHsKICAgICJkdXJhdGlvbl9taW51dGVzIjogMzAsCiAgICAic2xvdHMi
+OiBbCiAgICAgICIyMDI2LTEyLTE1VDE1OjAwOjAwWiIsCiAgICAgICIyMDI2LTEyLTE2VDE4OjAw
+OjAwWiIKICAgIF0KICB9LAogICJyZXBseV90eXBlcyI6IFsKICAgICJzY2hlZHVsZS5hY2NlcHQi
+LAogICAgInNjaGVkdWxlLmRlY2xpbmUiCiAgXQp9Cg==
+--mp-alt-a5b1df6bf9453b88--

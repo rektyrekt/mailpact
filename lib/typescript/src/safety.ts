@@ -159,8 +159,17 @@ export function isStopRequest(text: string | undefined, extra?: (text: string) =
 // ---------------------------------------------------------------------------
 // Replay protection
 
+/**
+ * The key a receiver remembers for replay protection: the sender's address plus the intent id.
+ * Keying on the id alone would let one sender "use up" another sender's ids in advance, so
+ * their real intents were refused as replays.
+ */
+export function replayKey(from: string, id: string): string {
+  return `${from.trim().toLowerCase()} ${id}`;
+}
+
 export interface ReplayStore {
-  /** Returns true if the id was new and has now been recorded. */
+  /** Returns true if the key (see {@link replayKey}) was new and has now been recorded. */
   checkAndRecord(id: string, expiresAt: number): boolean | Promise<boolean>;
 }
 
@@ -183,7 +192,11 @@ export class MemoryReplayStore implements ReplayStore {
 export type Action =
   /** All four checks passed: the agent may act on the intent. */
   | "act"
-  /** Verified and allowed, but a person must approve (high-stakes, or consistency not confirmed). */
+  /**
+   * A person must decide: a verified, allowed intent that is high-stakes or not confirmed
+   * consistent, or (effectiveType "mailpact.stop", no intent) a stop request whose sender
+   * could not be proven.
+   */
   | "ask-human"
   /** Treat as plain information (info.share): unverified, not allowed, or unrecognized. */
   | "treat-as-info"
@@ -267,23 +280,31 @@ export async function evaluateIncoming(msg: ParsedMessage, opts: EvaluateOptions
   const reasons: string[] = [];
   const base = { replyTypes: [] as string[], mayAutoReply: false };
 
-  // 0. Stop requests from people, in any wording. Checked first and without
-  // verification, because stopping can only reduce what the agent does.
+  const fromAddr = msg.from?.address ?? "";
+  const auth = "trustedAuthservId" in opts.auth ? readAuthenticationResults(msg.headers, opts.auth.trustedAuthservId) : opts.auth;
+
+  // 0. Stop requests from people, in any wording. Checked before the intent, since
+  // stopping can only reduce what the agent does. But the From address must be genuine
+  // (DMARC pass with an aligned DKIM signature): otherwise anyone could forge "STOP"
+  // from someone else's address and cut that person off. An unproven stop request
+  // goes to the agent's person instead of being applied silently.
   if (!msg.disclosure.isAgent && isStopRequest(msg.text, opts.stopDetector)) {
-    return { ...base, action: "stop", effectiveType: "mailpact.stop", checks: { verified: { ok: false, reasons: ["plain-text stop request"] } }, reasons: ["a person asked the agent to stop"] };
+    if (fromAddr && senderAuthenticated(auth, fromAddr))
+      return { ...base, action: "stop", effectiveType: "mailpact.stop", checks: { verified: { ok: true, reasons: [] } }, reasons: ["a person asked the agent to stop"] };
+    const why = "a reply asks the agent to stop, but DKIM/DMARC did not prove it came from the From address";
+    return { ...base, action: "ask-human", effectiveType: "mailpact.stop", checks: { verified: { ok: false, reasons: [why] } }, reasons: [why, "a person should confirm before the address is added to the stop list"] };
   }
 
   // 1. Verified?
   const verified: string[] = [];
-  const fromAddr = msg.from?.address ?? "";
-  const auth = "trustedAuthservId" in opts.auth ? readAuthenticationResults(msg.headers, opts.auth.trustedAuthservId) : opts.auth;
   if (!senderAuthenticated(auth, fromAddr)) verified.push("DKIM/DMARC did not pass with alignment to the From domain");
   if (msg.disclosure.isAgent) {
     const cov = checkDkimCoverage(msg.headers, fromAddr, auth);
     if (!cov.ok) verified.push(`DKIM signature does not cover: ${cov.missing.join(", ")}`);
   }
   let keys: MailpactKeysFile | KeyResolver | null = opts.keys ?? null;
-  if (!keys && opts.keysForDomain && fromAddr) {
+  // Only look keys up when there is a signed part to check, so plain mail causes no web requests.
+  if (!keys && opts.keysForDomain && fromAddr && msg.intentPart) {
     try {
       keys = await opts.keysForDomain(domainOf(fromAddr));
     } catch {
@@ -306,7 +327,7 @@ export async function evaluateIncoming(msg: ParsedMessage, opts: EvaluateOptions
     if (intent.expires && Date.parse(intent.expires) <= now) verified.push("intent has expired");
   }
   if (verified.length === 0 && intent) {
-    const fresh = await opts.replayStore.checkAndRecord(intent.id, Date.parse(intent.created) + (opts.maxAgeMs ?? 7 * DAY));
+    const fresh = await opts.replayStore.checkAndRecord(replayKey(intent.from, intent.id), Date.parse(intent.created) + (opts.maxAgeMs ?? 7 * DAY));
     if (!fresh) verified.push("intent id was already processed (replay)");
   }
   if (verified.length > 0 || !intent) {

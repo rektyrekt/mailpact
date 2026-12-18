@@ -17,6 +17,7 @@ from mailpact import (
     evaluate_incoming,
     is_stop_request,
     parse_message,
+    replay_key,
     suppress_generic_auto_reply,
     text_approval_categories,
 )
@@ -171,7 +172,25 @@ def test_stop_replies_in_many_wordings():
     for text in ["STOP", "stop.", "Please stop emailing me", "Don't contact me again", "remove me from your list", "Unsubscribe", "leave me alone!"]:
         assert is_stop_request(text), text
         m = parse_message(f"From: sam@smallfirm.example\r\nTo: scheduler@acme.example\r\nSubject: Re: Intro\r\n\r\n{text}\r\n")
-        assert evaluate_incoming(m, **opts(receiving_address="scheduler@acme.example")).action == "stop", text
+        assert evaluate_incoming(m, **opts(receiving_address="scheduler@acme.example", auth=passing_auth("smallfirm.example"))).action == "stop", text
+
+
+def test_unproven_stop_goes_to_a_person():
+    m = parse_message("From: sam@smallfirm.example\r\nTo: scheduler@acme.example\r\nSubject: Re: Intro\r\n\r\nSTOP\r\n")
+    for auth in [AuthResults([], dmarc="none"), AuthResults([], dmarc="fail"), passing_auth("attacker.example")]:
+        d = evaluate_incoming(m, **opts(receiving_address="scheduler@acme.example", auth=auth))
+        assert d.action == "ask-human"
+        assert d.effective_type == "mailpact.stop"
+        assert d.intent is None
+
+
+def test_replay_is_keyed_on_sender_plus_id():
+    store = MemoryReplayStore(lambda: NOW)
+    iid = "urn:uuid:11111111-2222-4333-8444-555555555555"
+    assert store.check_and_record(replay_key("mallory@evil.example", iid), NOW + 1000)
+    assert evaluate_incoming(incoming(id=iid), **opts(replay_store=store)).action == "act"
+    again = evaluate_incoming(incoming(id=iid), **opts(replay_store=store))
+    assert "intent id was already processed (replay)" in again.reasons
 
 
 def test_ignores_stop_words_in_quoted_text():

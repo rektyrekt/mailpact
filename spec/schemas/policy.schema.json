@@ -1,0 +1,29 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://w3id.org/mailpact/ns/0.1/policy.schema.json",
+  "title": "Mailpact policy file (v0.1)",
+  "description": "The file a domain's _mailpact DNS record points to (usually /.well-known/mailpact.json): what agent mail the domain accepts. Extra fields are allowed.",
+  "type": "object",
+  "required": ["mailpact", "accepts_agent_mail"],
+  "properties": {
+    "mailpact": { "type": "string" },
+    "accepts_agent_mail": { "type": "boolean" },
+    "addresses": {
+      "type": "object",
+      "description": "Address -> intent type patterns it accepts, e.g. [\"schedule.*\", \"info.request\"].",
+      "propertyNames": { "pattern": "^[^\\s@]+@[^\\s@]+$" },
+      "additionalProperties": { "type": "array", "items": { "type": "string" } }
+    },
+    "default": { "type": "string", "description": "What unlisted addresses are. v0.1 defines \"human\"." },
+    "rate_limit": {
+      "type": "object",
+      "properties": { "per_sender_per_day": { "type": "integer", "minimum": 0 } }
+    },
+    "require": { "type": "array", "items": { "type": "string" }, "description": "e.g. [\"mailpact-signature\"]." },
+    "keys": { "$ref": "#/$defs/httpsUrl", "description": "Where the domain's mailpact-keys.json is." },
+    "abuse_contact": { "type": "string", "pattern": "^[^\\s@]+@[^\\s@]+$" }
+  },
+  "$defs": {
+    "httpsUrl": { "type": "string", "pattern": "^[Hh][Tt][Tt][Pp][Ss]://[^/\\s]+" }
+  }
+}

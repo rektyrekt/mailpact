@@ -1,0 +1,353 @@
+{
+  "mailpact": "0.1",
+  "description": "Receiver conformance cases for Mailpact v0.1. See README.md.",
+  "now": "2026-12-08T14:03:00Z",
+  "receiving_address": "scheduling@globex.example",
+  "trusted_authserv_id": "mx.globex.example",
+  "policy": {
+    "allow": [
+      "schedule.*",
+      "info.*",
+      "document.send",
+      "action.request",
+      "mailpact.*"
+    ]
+  },
+  "consistency": "assume-consistent",
+  "cases": [
+    {
+      "name": "valid-propose",
+      "description": "A signed, consistent, allowed, low-stakes intent is acted on.",
+      "steps": [
+        {
+          "message": "messages/valid-propose.eml",
+          "keys": "keys/acme.example.json",
+          "expect": {
+            "action": "act",
+            "effective_type": "schedule.propose",
+            "signature": "valid"
+          }
+        }
+      ]
+    },
+    {
+      "name": "replay-same-sender",
+      "description": "The same intent from the same sender a second time is a replay.",
+      "steps": [
+        {
+          "message": "messages/replay-same-sender-1.eml",
+          "keys": "keys/acme.example.json",
+          "expect": {
+            "action": "act",
+            "effective_type": "schedule.propose"
+          }
+        },
+        {
+          "message": "messages/replay-same-sender-2.eml",
+          "keys": "keys/acme.example.json",
+          "expect": {
+            "action": "treat-as-info",
+            "effective_type": "info.share",
+            "reason": "replay"
+          }
+        }
+      ]
+    },
+    {
+      "name": "replay-key-is-sender-plus-id",
+      "description": "Another sender using the same intent id first does not block the real sender (replay key = sender + id).",
+      "steps": [
+        {
+          "message": "messages/replay-key-is-sender-plus-id-1.eml",
+          "keys": "keys/globex.example.json",
+          "expect": {
+            "action": "act",
+            "effective_type": "schedule.propose"
+          }
+        },
+        {
+          "message": "messages/replay-key-is-sender-plus-id-2.eml",
+          "keys": "keys/acme.example.json",
+          "expect": {
+            "action": "act",
+            "effective_type": "schedule.propose"
+          }
+        }
+      ]
+    },
+    {
+      "name": "tampered-intent",
+      "description": "Changing the intent bytes after signing breaks the signature.",
+      "steps": [
+        {
+          "message": "messages/tampered-intent.eml",
+          "keys": "keys/acme.example.json",
+          "expect": {
+            "action": "treat-as-info",
+            "effective_type": "info.share",
+            "signature": "invalid"
+          }
+        }
+      ]
+    },
+    {
+      "name": "signature-without-typ",
+      "description": "A signature by the right key but without typ mailpact-intent is refused.",
+      "steps": [
+        {
+          "message": "messages/signature-without-typ.eml",
+          "keys": "keys/acme.example.json",
+          "expect": {
+            "action": "treat-as-info",
+            "effective_type": "info.share",
+            "signature": "malformed"
+          }
+        }
+      ]
+    },
+    {
+      "name": "signature-other-typ",
+      "description": "A signature made for another purpose (typ JWT) can't be reused as an intent signature.",
+      "steps": [
+        {
+          "message": "messages/signature-other-typ.eml",
+          "keys": "keys/acme.example.json",
+          "expect": {
+            "action": "treat-as-info",
+            "effective_type": "info.share",
+            "signature": "malformed"
+          }
+        }
+      ]
+    },
+    {
+      "name": "revoked-key",
+      "description": "A signature by a key the domain lists as revoked is refused.",
+      "steps": [
+        {
+          "message": "messages/revoked-key.eml",
+          "keys": "keys/acme-rotated.example.json",
+          "expect": {
+            "action": "treat-as-info",
+            "effective_type": "info.share",
+            "signature": "revoked"
+          }
+        }
+      ]
+    },
+    {
+      "name": "wrong-domain-keys",
+      "description": "Keys of another domain don't verify the signature.",
+      "steps": [
+        {
+          "message": "messages/wrong-domain-keys.eml",
+          "keys": "keys/globex.example.json",
+          "expect": {
+            "action": "treat-as-info",
+            "effective_type": "info.share",
+            "signature": "unknown-key"
+          }
+        }
+      ]
+    },
+    {
+      "name": "dmarc-fail",
+      "description": "Without DKIM/DMARC passing for the From domain, a validly signed intent is still not acted on.",
+      "steps": [
+        {
+          "message": "messages/dmarc-fail.eml",
+          "keys": "keys/acme.example.json",
+          "expect": {
+            "action": "treat-as-info",
+            "effective_type": "info.share"
+          }
+        }
+      ]
+    },
+    {
+      "name": "not-addressed-to-receiver",
+      "description": "An intent signed for someone else, delivered here (for example as a Bcc or a forward), is refused.",
+      "steps": [
+        {
+          "message": "messages/not-addressed-to-receiver.eml",
+          "keys": "keys/acme.example.json",
+          "expect": {
+            "action": "treat-as-info",
+            "effective_type": "info.share"
+          }
+        }
+      ]
+    },
+    {
+      "name": "from-mismatch",
+      "description": "A signed intent copied into a message with a different From is refused.",
+      "steps": [
+        {
+          "message": "messages/from-mismatch.eml",
+          "keys": "keys/acme.example.json",
+          "expect": {
+            "action": "treat-as-info",
+            "effective_type": "info.share"
+          }
+        }
+      ]
+    },
+    {
+      "name": "expired",
+      "description": "An intent past its expires time is refused.",
+      "steps": [
+        {
+          "message": "messages/expired.eml",
+          "keys": "keys/acme.example.json",
+          "expect": {
+            "action": "treat-as-info",
+            "effective_type": "info.share",
+            "reason": "expired"
+          }
+        }
+      ]
+    },
+    {
+      "name": "too-old",
+      "description": "An intent created more than 7 days ago is refused.",
+      "steps": [
+        {
+          "message": "messages/too-old.eml",
+          "keys": "keys/acme.example.json",
+          "expect": {
+            "action": "treat-as-info",
+            "effective_type": "info.share",
+            "reason": "too old"
+          }
+        }
+      ]
+    },
+    {
+      "name": "from-the-future",
+      "description": "An intent created more than 5 minutes in the future is refused.",
+      "steps": [
+        {
+          "message": "messages/from-the-future.eml",
+          "keys": "keys/acme.example.json",
+          "expect": {
+            "action": "treat-as-info",
+            "effective_type": "info.share",
+            "reason": "future"
+          }
+        }
+      ]
+    },
+    {
+      "name": "type-not-allowed",
+      "description": "A verified intent of a type the receiver's policy does not allow is just information.",
+      "steps": [
+        {
+          "message": "messages/type-not-allowed.eml",
+          "keys": "keys/acme.example.json",
+          "expect": {
+            "action": "treat-as-info",
+            "effective_type": "info.share"
+          }
+        }
+      ]
+    },
+    {
+      "name": "money-needs-a-person",
+      "description": "A verified, allowed intent that moves money waits for a person.",
+      "steps": [
+        {
+          "message": "messages/money-needs-a-person.eml",
+          "keys": "keys/acme.example.json",
+          "expect": {
+            "action": "ask-human",
+            "effective_type": "action.request"
+          }
+        }
+      ]
+    },
+    {
+      "name": "sender-asks-for-approval",
+      "description": "requires: human-approval makes a person decide even for low-stakes types.",
+      "steps": [
+        {
+          "message": "messages/sender-asks-for-approval.eml",
+          "keys": "keys/acme.example.json",
+          "expect": {
+            "action": "ask-human",
+            "effective_type": "schedule.propose"
+          }
+        }
+      ]
+    },
+    {
+      "name": "unknown-extension-type",
+      "description": "An unrecognized extension type is read as info.share.",
+      "steps": [
+        {
+          "message": "messages/unknown-extension-type.eml",
+          "keys": "keys/acme.example.json",
+          "expect": {
+            "action": "act",
+            "effective_type": "info.share"
+          }
+        }
+      ]
+    },
+    {
+      "name": "verified-stop-intent",
+      "description": "A verified mailpact.stop intent stops the agent.",
+      "steps": [
+        {
+          "message": "messages/verified-stop-intent.eml",
+          "keys": "keys/acme.example.json",
+          "expect": {
+            "action": "stop",
+            "effective_type": "mailpact.stop"
+          }
+        }
+      ]
+    },
+    {
+      "name": "person-stop-dmarc-pass",
+      "description": "A person's plain STOP reply, proven by DMARC, stops the agent.",
+      "steps": [
+        {
+          "message": "messages/person-stop-dmarc-pass.eml",
+          "keys": "keys/acme.example.json",
+          "expect": {
+            "action": "stop",
+            "effective_type": "mailpact.stop"
+          }
+        }
+      ]
+    },
+    {
+      "name": "person-stop-forged",
+      "description": "A plain STOP reply whose From address is not proven goes to a person instead of stopping the agent.",
+      "steps": [
+        {
+          "message": "messages/person-stop-forged.eml",
+          "keys": "keys/acme.example.json",
+          "expect": {
+            "action": "ask-human",
+            "effective_type": "mailpact.stop"
+          }
+        }
+      ]
+    },
+    {
+      "name": "stop-only-in-quote",
+      "description": "STOP inside quoted text is not a stop request.",
+      "steps": [
+        {
+          "message": "messages/stop-only-in-quote.eml",
+          "keys": "keys/acme.example.json",
+          "expect": {
+            "action": "treat-as-info",
+            "effective_type": "info.share"
+          }
+        }
+      ]
+    }
+  ]
+}

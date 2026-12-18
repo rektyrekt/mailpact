@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "mailpact"
-version = "0.2.0"
+version = "0.3.0"
 description = "Mailpact reference library: disclosed, signed, machine-readable email between AI agents and people"
 readme = "README.md"
 license = "Apache-2.0"
@@ -21,7 +21,7 @@ dependencies = ["cryptography>=42"]
 
 [project.optional-dependencies]
 dns = ["dnspython>=2.4"]
-test = ["pytest>=8"]
+test = ["pytest>=8", "jsonschema>=4.18"]
 
 [project.urls]
 Homepage = "https://github.com/rektyrekt/mailpact"

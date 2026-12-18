@@ -7,7 +7,7 @@
 import { readFileSync } from "node:fs";
 import { dirname, isAbsolute, resolve } from "node:path";
 import type { JWK } from "jose";
-import { type Address, type Autonomy, AUTONOMY_VALUES, isAddrSpec } from "mailpact";
+import { type Address, type Autonomy, AUTONOMY_VALUES, isAddrSpec, normalizeAllowList } from "mailpact";
 import { DirectoryMailbox } from "./mailbox/directory.js";
 import { HttpApiMailbox } from "./mailbox/http-api.js";
 import { SmtpImapMailbox } from "./mailbox/smtp-imap.js";
@@ -49,6 +49,17 @@ export interface MailpactConfig {
     extensionTypes?: string[];
     /** Extra addresses that count as "this agent" (aliases). */
     aliases?: string[];
+  };
+  sending?: {
+    /**
+     * Which emails wait for a person's OK, besides the ones that touch money, contracts,
+     * personal data, logins or deleting data (those always wait).
+     * "off" (default): none. "new_recipients": the first email to anyone this agent has
+     * never sent to. "all": every email, except to the agent's own people and `allow`.
+     */
+    hold?: "off" | "new_recipients" | "all";
+    /** Addresses ("sam@firm.example") or whole domains ("firm.example") that never wait. At most 50. */
+    allow?: string[];
   };
   limits?: {
     /** Most messages this agent may send in 24 hours, to everyone. Default 100. */
@@ -97,6 +108,15 @@ export function validateConfig(c: MailpactConfig): string[] {
   if (c.autonomy !== undefined && !AUTONOMY_VALUES.includes(c.autonomy)) errors.push(`autonomy must be one of ${AUTONOMY_VALUES.join(", ")}`);
   if (!c.mailbox || !["smtp-imap", "http-api", "directory"].includes(c.mailbox.type)) errors.push('mailbox.type must be "smtp-imap", "http-api" or "directory"');
   if (c.consistency !== undefined && !["none", "sampling"].includes(c.consistency)) errors.push('consistency must be "none" or "sampling"');
+  if (c.sending?.hold !== undefined && !["off", "new_recipients", "all"].includes(c.sending.hold)) errors.push('sending.hold must be "off", "new_recipients" or "all"');
+  if (c.sending?.allow !== undefined) {
+    const r = Array.isArray(c.sending.allow) ? normalizeAllowList(c.sending.allow) : undefined;
+    if (!r) errors.push("sending.allow must be a list of addresses or domains");
+    else {
+      if (r.invalid.length) errors.push(`sending.allow: not an address or domain: ${r.invalid.join(", ")}`);
+      if (r.tooMany) errors.push("sending.allow can hold at most 50 entries");
+    }
+  }
   return errors;
 }
 
