@@ -31,6 +31,8 @@
     { "name": "mailpact_save_attachment", "description": "Save an attachment to disk so the agent can open it." },
     { "name": "mailpact_wait_for_mail", "description": "Wait for new mail instead of checking again and again." },
     { "name": "mailpact_reply", "description": "Reply in the same thread." },
+    { "name": "mailpact_send_invite", "description": "Send, move or cancel a calendar invite." },
+    { "name": "mailpact_answer_invite", "description": "Accept, decline or propose a new time for an invite." },
     { "name": "mailpact_approval", "description": "Ask you before sending anything high-stakes." },
     { "name": "mailpact_send_approved", "description": "Send exactly what you approved." },
     { "name": "mailpact_stop_sending", "description": "Stop emailing someone; only you can undo it." },

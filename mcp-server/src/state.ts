@@ -47,6 +47,20 @@ export interface PendingSend {
   format?: "plain" | "markdown";
   /** Files, already read and checked, so an approved email goes out exactly as approved. */
   attachments?: ResolvedAttachment[];
+  /** A calendar invite or answer (iCalendar text), built when the tool was called. */
+  calendar?: { method: string; ics: string; uid: string; summary: string; sequence?: number; start?: string; end?: string };
+}
+
+/** An invite this agent sent, so a later change or cancellation reuses its id and raises its sequence. */
+export interface SentInvite {
+  uid: string;
+  sequence: number;
+  summary: string;
+  to: string[];
+  start?: string;
+  end?: string;
+  cancelled?: boolean;
+  at: string;
 }
 
 export interface Approval {
@@ -92,6 +106,7 @@ export class StateStore implements StopList, ReplayStore, RateLimiter {
       decisions: join(dir, "decisions.json"),
       approvals: join(dir, "approvals.json"),
       log: join(dir, "send-log.jsonl"),
+      invites: join(dir, "invites.json"),
     };
   }
 
@@ -154,6 +169,16 @@ export class StateStore implements StopList, ReplayStore, RateLimiter {
     all[i] = { ...all[i]!, ...patch };
     writeJson(this.paths.approvals, all);
     return all[i]!;
+  }
+
+  // ---- invites this agent sent ---------------------------------------------
+  invite(uid: string): SentInvite | undefined {
+    return readJson<Record<string, SentInvite>>(this.paths.invites, {})[uid];
+  }
+  saveInvite(i: SentInvite): void {
+    const all = readJson<Record<string, SentInvite>>(this.paths.invites, {});
+    all[i.uid] = i;
+    writeJson(this.paths.invites, all);
   }
 
   // ---- send log and rate limits --------------------------------------------

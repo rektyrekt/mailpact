@@ -15,7 +15,9 @@ It works with **any inbox**: an ordinary SMTP + IMAP account, a mail provider's 
 | `mailpact_read` | Opens and verifies a message, and says what the agent may do: `act`, `ask-human`, `treat-as-info` or `stop`. Lists attachments and shows the text of text-type ones (CSV, calendar invites, JSON) as untrusted content. HTML-only mail is turned into readable text |
 | `mailpact_save_attachment` | Saves an attachment into the server's state folder and returns its path, so the agent can open it with its other tools |
 | `mailpact_wait_for_mail` | Waits (up to 10 minutes, 60 s by default) until new unread mail arrives, instead of the agent checking again and again |
-| `mailpact_reply` | Threaded reply; counts hops, only allows intent types the sender listed in `reply_types` (plus `mailpact.ack` / `mailpact.reject`). Takes `attachments` and `format` like `mailpact_send` |
+| `mailpact_reply` | Reply in the same conversation (correct `In-Reply-To` and `References`, so mail apps thread it). Goes to the sender's `Reply-To` when there is one; `reply_all` also copies the other recipients. Counts hops, only allows intent types the sender listed in `reply_types` (plus `mailpact.ack` / `mailpact.reject`). Takes `attachments` and `format` like `mailpact_send` |
+| `mailpact_send_invite` | Sends a calendar invite (iCalendar `METHOD:REQUEST`) that Gmail, Outlook and Apple Mail show with Yes / No / Maybe buttons. Give the same `uid` again to move it, or `cancel: true` to call it off. Times must carry their offset, so the time zone is never guessed |
+| `mailpact_answer_invite` | Answers an invite read with `mailpact_read`: accept, decline, tentative, or propose another time (`METHOD:REPLY` / `COUNTER`), sent to the organizer in the same thread |
 | `mailpact_approval` | Checks an approval, and asks the person in the app when the app supports it |
 | `mailpact_send_approved` | Sends an approved email exactly as approved |
 | `mailpact_stop_sending` | Puts an address on the stop list |
