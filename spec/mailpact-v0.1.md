@@ -337,7 +337,7 @@ Mailpact ships as a public GitHub repository holding the spec, a reference libra
 - `spec/`: this document in Markdown, under CC BY 4.0
 - `spec/schemas/`: JSON Schemas for the intent object, policy file and keys file (the JSON-LD context and vocabulary live in the separate mailpact-ns repository, served at https://w3id.org/mailpact/ns/0.1)
 - `spec/conformance/`: receiver test cases: real messages, keys, and the decision a receiver must reach for each
-- `lib/`: reference library (TypeScript first, in lib/typescript/; others such as Python later) to build, sign, parse and verify Mailpact messages, under Apache 2.0
+- `lib/`: reference libraries in TypeScript (lib/typescript/) and Python (lib/python/), which produce the same bytes, to build, sign, parse and verify Mailpact messages, under Apache 2.0
 - `mcp-server/`: an MCP server exposing send, read and check-policy tools, so any MCP-capable agent can use Mailpact
 - `docs/interop.md`: tested interoperability with other projects (mailmesh) and a mapping of AAMP's task intents
 
