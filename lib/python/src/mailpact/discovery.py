@@ -82,7 +82,6 @@ def parse_dns_record(txt: str) -> DnsRecord | None:
 def default_resolve_txt(name: str) -> list[list[str]]:
     """TXT lookup with dnspython (pip install "mailpact[dns]")."""
     try:
-        import dns.exception
         import dns.resolver
     except ImportError as e:  # pragma: no cover - depends on the environment
         raise RuntimeError('DNS lookups need dnspython: pip install "mailpact[dns]", or pass resolve_txt') from e
