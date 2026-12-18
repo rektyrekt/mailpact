@@ -160,3 +160,7 @@ npm run build
 `npm run live-test` runs the server against a real mail server: it creates a free [Ethereal](https://ethereal.email) test inbox (real SMTP and IMAP that catch mail and never deliver it), then sends, holds for approval, reads back, and handles a STOP reply. It needs internet access to `api.nodemailer.com`, `smtp.ethereal.email` and `imap.ethereal.email`, and keeps its files in `./live-test/`.
 
 The tests run two agents (`alice@acme.example`, `bob@globex.example`) against each other through folder mailboxes, with fake DNS and HTTPS, and play the receiving mail server's DKIM verdict.
+
+## MCP Registry listing (prepared, not yet published)
+
+`server.json` is the listing for the official [MCP Registry](https://registry.modelcontextprotocol.io), as `io.github.rektyrekt/mailpact`. The registry doesn't take JSR packages, so the listing points to an MCP Bundle (`.mcpb`, which Claude Desktop can also install with a double-click) attached to a GitHub release. `npm run build:mcpb` builds the bundle and a filled-in `server.json` into `dist-mcpb/`. The manual workflow "Publish to MCP Registry" checks both (`check`) or makes the release and submits the listing (`publish`).

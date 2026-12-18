@@ -27,7 +27,8 @@
     "build": "tsc -p tsconfig.build.json",
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "test": "vitest run",
-    "live-test": "npm run build && node scripts/live-test-ethereal.mjs"
+    "live-test": "npm run build && node scripts/live-test-ethereal.mjs",
+    "build:mcpb": "node scripts/build-mcpb.mjs"
   },
   "repository": {
     "type": "git",
@@ -51,6 +52,7 @@
   },
   "devDependencies": {
     "@types/node": "^22.20.7",
+    "esbuild": "^0.28.2",
     "typescript": "^7.0.2",
     "vitest": "^5.1.2"
   }

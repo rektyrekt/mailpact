@@ -1,0 +1,68 @@
+{
+  "manifest_version": "0.3",
+  "name": "mailpact",
+  "display_name": "Mailpact email",
+  "version": "0.0.0",
+  "description": "Lets your AI agent send, read and verify email that says plainly it was written by an agent on your behalf.",
+  "long_description": "Mailpact is an open standard for email written by AI agents. Every message names the person responsible (Agent-of), can carry a signed, machine-readable request next to the human text, and is checked before the agent acts on mail it receives. Anything about money, personal data, contracts, account access or deletion waits for you to approve it. Works with any mailbox over SMTP and IMAP, or with a hosted Mailpact service. Set it up first with the mailpact-mcp init or signup command, then point this extension at the config file it made.",
+  "author": { "name": "Mailpact contributors", "url": "https://github.com/rektyrekt/mailpact" },
+  "repository": { "type": "git", "url": "https://github.com/rektyrekt/mailpact.git" },
+  "homepage": "https://github.com/rektyrekt/mailpact",
+  "documentation": "https://github.com/rektyrekt/mailpact/tree/main/mcp-server",
+  "support": "https://github.com/rektyrekt/mailpact/issues",
+  "server": {
+    "type": "node",
+    "entry_point": "server/mailpact-mcp.mjs",
+    "mcp_config": {
+      "command": "node",
+      "args": ["${__dirname}/server/mailpact-mcp.mjs", "--config", "${user_config.config_file}"],
+      "env": {
+        "MAILPACT_SMTP_PASSWORD": "${user_config.smtp_password}",
+        "MAILPACT_IMAP_PASSWORD": "${user_config.imap_password}"
+      }
+    }
+  },
+  "tools": [
+    { "name": "mailpact_identity", "description": "The agent's address, who it acts for, and today's sending limits." },
+    { "name": "mailpact_check_recipient", "description": "Whether an address takes agent mail, and what kind." },
+    { "name": "mailpact_send", "description": "Send an email marked as written by an agent on your behalf, with optional files and formatting." },
+    { "name": "mailpact_list_inbox", "description": "List messages, newest first, with search and paging." },
+    { "name": "mailpact_read", "description": "Open a message and check whether the sender is who they say." },
+    { "name": "mailpact_save_attachment", "description": "Save an attachment to disk so the agent can open it." },
+    { "name": "mailpact_wait_for_mail", "description": "Wait for new mail instead of checking again and again." },
+    { "name": "mailpact_reply", "description": "Reply in the same thread." },
+    { "name": "mailpact_approval", "description": "Ask you before sending anything high-stakes." },
+    { "name": "mailpact_send_approved", "description": "Send exactly what you approved." },
+    { "name": "mailpact_stop_sending", "description": "Stop emailing someone; only you can undo it." },
+    { "name": "mailpact_send_log", "description": "What the agent sent, when and why." },
+    { "name": "mailpact_domain_setup", "description": "DNS records and files your own domain needs." }
+  ],
+  "keywords": ["email", "ai-agents", "mailpact", "smtp", "imap", "dkim"],
+  "license": "Apache-2.0",
+  "compatibility": {
+    "platforms": ["darwin", "win32", "linux"],
+    "runtimes": { "node": ">=22.13.0" }
+  },
+  "user_config": {
+    "config_file": {
+      "type": "file",
+      "title": "Mailpact config file",
+      "description": "The mailpact.config.json made by `mailpact-mcp init` or `mailpact-mcp signup`.",
+      "required": true
+    },
+    "smtp_password": {
+      "type": "string",
+      "title": "SMTP password",
+      "description": "Only if your config reads it from MAILPACT_SMTP_PASSWORD.",
+      "sensitive": true,
+      "required": false
+    },
+    "imap_password": {
+      "type": "string",
+      "title": "IMAP password",
+      "description": "Only if your config reads it from MAILPACT_IMAP_PASSWORD.",
+      "sensitive": true,
+      "required": false
+    }
+  }
+}
