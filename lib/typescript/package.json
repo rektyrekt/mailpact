@@ -1,6 +1,6 @@
 {
   "name": "mailpact",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Reference library for Mailpact: compose, sign, parse and verify email that both people and AI agents can trust.",
   "license": "Apache-2.0",
   "type": "module",
