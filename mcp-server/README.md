@@ -31,6 +31,16 @@ These hold whatever the agent asks for:
 - **Limits.** The receiver's `rate_limit`, this agent's own caps (`limits.perDay`, `limits.perDomainPerDay`, `limits.maxRecipients`), and no automated replies once `Mailpact-Hops` reaches 10.
 - **Everything sent is logged** with the agent's stated reason (`send-log.jsonl`, `mailpact-mcp log`).
 
+## Install
+
+The server is published on [JSR](https://jsr.io/@mailpact/mcp) as `@mailpact/mcp`. The easiest way to run it straight from JSR is [Deno](https://deno.com):
+
+```sh
+deno run -A jsr:@mailpact/mcp/cli init --address agent@your-domain.example --for you@your-domain.example
+```
+
+In the steps below, `deno run -A jsr:@mailpact/mcp/cli` can stand in for `npx mailpact-mcp`, and in an MCP client's config use `"command": "deno"` with `"args": ["run", "-A", "jsr:@mailpact/mcp/cli", "--config", "/path/to/mailpact.config.json"]`. To use its code from your own program: `npx jsr add @mailpact/mcp`.
+
 ## Setup
 
 ```sh
